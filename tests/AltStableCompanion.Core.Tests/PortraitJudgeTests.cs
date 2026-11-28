@@ -82,7 +82,26 @@ public class PortraitJudgeTests
         Assert.Equal(render, RenderWins(Judge(Roster(gear: "1:h;3:0;5:300;15:400;16:500", gearAt: E - 100, gearReadAt: read, updated: read + 600))));
         // No gearReadAt: lastUpdate.
         Assert.Equal(render, RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:h;16:500", gearAt: E - 100, updated: read), look: "1:100;15:400")));
-        Assert.Equal(render, RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:400;16:500", gearAt: E - 100, updated: read), look: "1:h;15:400")));
+    }
+
+    [Fact]
+    public void A_capture_s_h_on_a_helm_or_cloak_still_worn_is_not_compared_before_the_drawn_look()
+    {
+        // The owner's Morphisto Ruskador, 28 November: captured before AltStable#485, which wrote h
+        // for every equipped cloak; the roster now says shown, read at every login since. Not a change.
+        const string capture = "1:0;3:0;4:6097;5:6241;6:3363;7:10045;8:1427;9:2326;10:4307;15:h;16:2195;17:0;19:0";
+        const string worn = "1:0;3:0;5:6241;6:3363;7:10045;8:1427;9:2326;10:4307;15:2570;16:2195;17:0";
+        Assert.False(RenderWins(Judge(Roster(gear: worn, gearAt: E - 3600, gearReadAt: AsOf + 60, updated: AsOf + 60), look: capture)));
+        // The helm the same way, and with a newer render that would otherwise win.
+        Assert.False(RenderWins(Judge(Roster(gearReadAt: AsOf + 60, updated: AsOf + 60), look: "1:h;5:300;15:h")));
+        // Taken off since (h against 0) is still a change, dated by gearAt.
+        Assert.True(RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:0;16:500", gearAt: AsOf + 60, updated: AsOf + 60), look: "1:100;5:300;15:h")));
+        // Hidden since (an item against h) is still a change, dated by gearReadAt.
+        Assert.True(RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:h;16:500", gearReadAt: AsOf + 60, updated: AsOf + 60), look: "1:100;5:300;15:400")));
+        // Another slot changed beside it still counts.
+        Assert.True(RenderWins(Judge(Roster(gear: "1:100;3:0;5:301;15:400;16:500", gearAt: AsOf + 60, updated: AsOf + 60), look: "1:h;5:300;15:h")));
+        // A capture with a drawnLook means its h: a cloak shown since is a change.
+        Assert.True(RenderWins(Judge(Roster(drawnGear: "1:100;3:0;5:300;15:400;16:500", drawnLookAt: AsOf + 60), drawn: "1:100;5:300;15:h")));
     }
 
     [Theory]

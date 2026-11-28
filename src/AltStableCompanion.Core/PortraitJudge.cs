@@ -177,7 +177,7 @@ public sealed partial class PortraitJudge
         return differs && at > epoch;
     }
 
-    // The equipped look, for a capture or a roster from before the drawn one.
+    // The equipped look, for a capture without a drawn one.
     private static bool? WornChanged(string look, string gear, RosterCharacter c, long epoch)
     {
         var captured = Parse(look);
@@ -186,6 +186,14 @@ public sealed partial class PortraitJudge
         foreach (var (slot, _) in Slots)
         {
             if (!captured.TryGetValue(slot, out var then) || !worn.TryGetValue(slot, out var now) || then == now) continue;
+            // The capture's h on a helm or cloak still worn says nothing: before AltStable#485 the
+            // addon wrote h for every equipped one, so the roster's correct "shown" read as shown
+            // again, dated by the gearReadAt of every login - and a render newer than the capture
+            // took over from a character who had not changed (the owner's Morphisto Ruskador,
+            // 28 November). #485 and #497 ship in the same AltStable release, so a capture
+            // without a drawnLook is from before #485. An item taken off (h against 0) is still a
+            // change, and so is one hidden since (an item against h).
+            if (then == Hidden && now != Empty && slot is Head or Back) continue;
             // An item on both sides, hidden on one: the same item, shown or not.
             var shownOnly = (then == Hidden && now != Empty) || (now == Hidden && then != Empty);
             var at = shownOnly ? First(c.GearReadAt, c.Updated) : First(c.GearAt, c.Updated);
