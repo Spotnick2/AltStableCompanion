@@ -17,6 +17,16 @@ version's section, as it stands here, for the notes of its GitHub Release.
   AltStable's next release (after 1.14.0). Captures from before it are compared by the items
   worn, as before.
 
+### Fixed
+
+- **Which picture shows:** a capture made with an older AltStable no longer loses to the
+  armory picture just because the character wears a cloak or a helm. Older AltStable versions
+  recorded every equipped cloak and helm as hidden. Since AltStable's next release reads what
+  the game really shows, the cloak looked "shown again" at every login, and each new armory
+  picture of a character who had not changed cost a new enhanced picture. The capture is the
+  portrait again, and its own enhanced picture comes back with no new Codex run when the app
+  kept its original.
+
 ## [1.3.2]
 
 Enhanced portraits keep the hood, helm or hat a character wears.

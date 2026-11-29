@@ -21,9 +21,9 @@ public class PortraitJudgeTests
             DrawnGear: drawnGear, DrawnOutfit: drawnOutfit, DrawnLookAt: drawnLookAt);
 
     private static PortraitJudge Judge(RosterCharacter? character, string? look = Look, IReadOnlyList<string>? skipped = null,
-        string? drawn = null, long? outfit = null, params RosterCharacter[] more)
+        string? drawn = null, long? outfit = null, long epoch = E, params RosterCharacter[] more)
     {
-        var record = new RenderRecord(A, "Karuzo Macphisto", 1, DateTime.Now, E, null, null, null, null, "a.lua", look, drawn, outfit);
+        var record = new RenderRecord(A, "Karuzo Macphisto", 1, DateTime.Now, epoch, null, null, null, null, "a.lua", look, drawn, outfit);
         var rosters = new List<RosterStore>();
         if (character is not null) rosters.Add(new RosterStore("a.lua", [character], new HashSet<string>()));
         if (more.Length > 0) rosters.Add(new RosterStore("b.lua", more, new HashSet<string>()));
@@ -82,7 +82,44 @@ public class PortraitJudgeTests
         Assert.Equal(render, RenderWins(Judge(Roster(gear: "1:h;3:0;5:300;15:400;16:500", gearAt: E - 100, gearReadAt: read, updated: read + 600))));
         // No gearReadAt: lastUpdate.
         Assert.Equal(render, RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:h;16:500", gearAt: E - 100, updated: read), look: "1:100;15:400")));
-        Assert.Equal(render, RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:400;16:500", gearAt: E - 100, updated: read), look: "1:h;15:400")));
+    }
+
+    [Fact]
+    public void A_capture_s_h_on_a_helm_or_cloak_still_worn_is_not_compared_before_the_drawn_look()
+    {
+        // The owner's Morphisto Ruskador, 28 November: captured before AltStable#485, which wrote h
+        // for every equipped cloak; the roster now says shown, read at every login since. Not a change.
+        const string capture = "1:0;3:0;4:6097;5:6241;6:3363;7:10045;8:1427;9:2326;10:4307;15:h;16:2195;17:0;19:0";
+        const string worn = "1:0;3:0;5:6241;6:3363;7:10045;8:1427;9:2326;10:4307;15:2570;16:2195;17:0";
+        Assert.False(RenderWins(Judge(Roster(gear: worn, gearAt: E - 3600, gearReadAt: AsOf + 60, updated: AsOf + 60), look: capture)));
+        // The helm the same way, and with a newer render that would otherwise win.
+        Assert.False(RenderWins(Judge(Roster(gearReadAt: AsOf + 60, updated: AsOf + 60), look: "1:h;5:300;15:h")));
+        // Taken off since (h against 0) is still a change, dated by gearAt.
+        Assert.True(RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:0;16:500", gearAt: AsOf + 60, updated: AsOf + 60), look: "1:100;5:300;15:h")));
+        // Hidden since (an item against h) is still a change, dated by gearReadAt.
+        Assert.True(RenderWins(Judge(Roster(gear: "1:100;3:0;5:300;15:h;16:500", gearReadAt: AsOf + 60, updated: AsOf + 60), look: "1:100;5:300;15:400")));
+        // Another slot changed beside it still counts.
+        Assert.True(RenderWins(Judge(Roster(gear: "1:100;3:0;5:301;15:400;16:500", gearAt: AsOf + 60, updated: AsOf + 60), look: "1:h;5:300;15:h")));
+        // A capture with a drawnLook means its h: a cloak shown since is a change.
+        Assert.True(RenderWins(Judge(Roster(drawnGear: "1:100;3:0;5:300;15:400;16:500", drawnLookAt: AsOf + 60), drawn: "1:100;5:300;15:h")));
+    }
+
+    [Fact]
+    public void A_capture_without_a_drawn_look_taken_after_485_merged_is_read_the_same_way()
+    {
+        // Codex on #96: a dev build between AltStable#485 (25 November, 16:39 EST) and #497 wrote a
+        // real h and no drawnLook, but a release wrote the old h after that date too, so the date
+        // decides nothing. A capture that evening, the cloak shown since: still not compared.
+        const long evening = 1_795_650_000;
+        var made = DateTimeOffset.FromUnixTimeSeconds(evening) + TimeSpan.FromHours(10);
+        var render = new CutoutMeta { W = 4, H = 8, TexW = 4, TexH = 8, Guid = A, LastModified = made.ToString("R") };
+        var asOf = (made - Armory.RenderDelay).ToUnixTimeSeconds();
+        Assert.True(Armory.RenderWins(evening, render));                     // a render the old rule takes
+        Assert.False(Judge(Roster(gearAt: evening - 3600, gearReadAt: asOf + 60, updated: asOf + 60), look: "1:100;5:300;15:h", epoch: evening)
+            .RenderWins(A, evening, render));
+        // Its other slots still count.
+        Assert.True(Judge(Roster(gear: "1:100;3:0;5:301;15:400;16:500", gearAt: asOf + 60, updated: asOf + 60), look: "1:100;5:300;15:h", epoch: evening)
+            .RenderWins(A, evening, render));
     }
 
     [Theory]
