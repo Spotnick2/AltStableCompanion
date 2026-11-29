@@ -16,8 +16,9 @@ A capture stays the portrait when only AltStable's way of reading the cloak or h
   the items worn. A new transmog, or an appearance hidden or shown again on any slot, lets a
   newer armory picture take over. A new item under the same transmog keeps the capture,
   since the portrait looks the same. Forever switches saved outfits on its own, so a capture
-  taken in another outfit than the one AltStable last read falls back to the date alone, and
-  so does a capture taken before AltStable first read the character's look. This needs
+  taken in another outfit than the one AltStable last read falls back to the date alone. So
+  does a new capture until AltStable has read the character's look on its own, at the next
+  login: from then on it is compared. This needs
   AltStable 1.15.0 or later. Captures from before it are compared by the items worn, as
   before.
 

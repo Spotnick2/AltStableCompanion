@@ -84,12 +84,13 @@ change your answer.
   the capture, since the portrait looks the same. A capture always shows at once: capture
   with `/alts portrait` whenever you want the new look now.
   - Comparing transmogs and hidden slots needs AltStable 1.15.0 or later. A capture made
-    with an older AltStable is compared by the items worn, but not by its cloak or helm,
-    which older versions always recorded as hidden.
+    with an older AltStable is compared by the items worn. Older versions recorded every
+    equipped cloak and helm as hidden, so its cloak or helm counts only once taken off.
   - Some captures fall back to the date alone: one made before AltStable recorded the gear
-    (or whose record is gone), one taken before AltStable first read the character's look,
-    and one taken in another saved outfit than the one AltStable last read, since the game
-    switches outfits on its own.
+    (or whose record is gone), and one taken in another saved outfit than the one AltStable
+    last read, since the game switches outfits on its own. So does a capture made with
+    AltStable 1.15.0 or later until AltStable has read the character's look on its own (at
+    the next login): from then on it is compared.
 - **HD or SD.** Settings picks the armory's HD model or its SD (classic) one.
 - **No capture prompt after a gear change.** For a character the armory has drawn, the
   spyglass button no longer glows after a gear change: the armory picture shows the new gear
