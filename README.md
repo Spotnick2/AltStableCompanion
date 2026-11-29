@@ -89,8 +89,9 @@ change your answer.
   - Some captures fall back to the date alone: one made before AltStable recorded the gear
     (or whose record is gone), and one taken in another saved outfit than the one AltStable
     last read, since the game switches outfits on its own. So does a capture made with
-    AltStable 1.15.0 or later until AltStable has read the character's look on its own (at
-    the next login): from then on it is compared.
+    AltStable 1.15.0 or later while AltStable has not yet read the character's look on its
+    own (it does at a login or `/reload`, at the transmogrifier and after a gear change):
+    from the next `/reload` or logout after that reading, it is compared.
 - **HD or SD.** Settings picks the armory's HD model or its SD (classic) one.
 - **No capture prompt after a gear change.** For a character the armory has drawn, the
   spyglass button no longer glows after a gear change: the armory picture shows the new gear
