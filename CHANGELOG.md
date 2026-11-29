@@ -6,23 +6,30 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+## [1.3.3]
+
+A capture stays the portrait when only AltStable's way of reading the cloak or helm changed.
+
 ### Changed
 
 - **Which picture shows:** a capture is now compared with what the game draws, not only with
   the items worn. A new transmog, or an appearance hidden or shown again on any slot, lets a
   newer armory picture take over. A new item under the same transmog keeps the capture,
   since the portrait looks the same. Forever switches saved outfits on its own, so a capture
-  taken in another outfit than the one AltStable last read falls back to the date alone, and
-  so does a capture taken before AltStable first read the character's look. This needs
-  AltStable's next release (after 1.14.0). Captures from before it are compared by the items
-  worn, as before.
+  taken in another outfit than the one AltStable last read falls back to the date alone. So
+  does a capture while AltStable has not yet read the character's look on its own (it does
+  at a login or reload, at the transmogrifier and after a gear change): from then on it is
+  compared.
+  This needs
+  AltStable 1.15.0 or later. Captures from before it are compared by the items worn, as
+  before.
 
 ### Fixed
 
 - **Which picture shows:** a capture made with an older AltStable no longer loses to the
   armory picture just because the character wears a cloak or a helm. Older AltStable versions
-  recorded every equipped cloak and helm as hidden. Since AltStable's next release reads what
-  the game really shows, the cloak looked "shown again" at every login, and each new armory
+  recorded every equipped cloak and helm as hidden. Since AltStable 1.15.0 reads what the game
+  really shows, the cloak looked "shown again" at every login, and each new armory
   picture of a character who had not changed cost a new enhanced picture. The capture is the
   portrait again, and its own enhanced picture comes back with no new Codex run when the app
   kept its original.

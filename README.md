@@ -77,12 +77,21 @@ change your answer.
   request at a time, a second apart. A picture that has not changed is not downloaded again.
 - **Which picture shows.** A capture is sharper than the armory's picture and may have an
   enhanced picture, so it stays the portrait for as long as it shows the character as they
-  are. Once the character changes gear, or their look at the barber, the armory picture
-  takes over as soon as it is newer than the capture (its date minus 7 hours), even if it
-  does not show the latest change yet: the next one will. A capture always shows
-  at once: capture with `/alts portrait` whenever you want the new look now. A capture made
-  before AltStable recorded the gear (or one whose record is gone) falls back to the date
-  alone.
+  are. Once the character changes what the game draws (a new item or transmog, a slot's
+  appearance hidden or shown, or their look at the barber), the armory picture takes over
+  as soon as it is newer than the capture (its date minus 7 hours), even if it does not
+  show the latest change yet: the next one will. A new item under the same transmog keeps
+  the capture, since the portrait looks the same. A capture always shows at once: capture
+  with `/alts portrait` whenever you want the new look now.
+  - Comparing transmogs and hidden slots needs AltStable 1.15.0 or later. A capture made
+    with an older AltStable is compared by the items worn. Older versions recorded every
+    equipped cloak and helm as hidden, so its cloak or helm counts only once taken off.
+  - Some captures fall back to the date alone: one made before AltStable recorded the gear
+    (or whose record is gone), and one taken in another saved outfit than the one AltStable
+    last read, since the game switches outfits on its own. So does a capture made with
+    AltStable 1.15.0 or later while AltStable has not yet read the character's look on its
+    own (it does at a login or `/reload`, at the transmogrifier and after a gear change):
+    from the next `/reload` or logout after that reading, it is compared.
 - **HD or SD.** Settings picks the armory's HD model or its SD (classic) one.
 - **No capture prompt after a gear change.** For a character the armory has drawn, the
   spyglass button no longer glows after a gear change: the armory picture shows the new gear
@@ -252,7 +261,7 @@ You can also quit the app and run a newer file from the releases page. Starting 
 copy only brings the running one's window forward.
 
 The running file keeps its name: if you kept the release's name
-(`AltStableCompanion-1.3.1-win-x64.exe`), it carries an older version in its name than
+(`AltStableCompanion-1.3.2-win-x64.exe`), it carries an older version in its name than
 the one it is. **Help → About** is the authority on what is running.
 
 ## What it touches
