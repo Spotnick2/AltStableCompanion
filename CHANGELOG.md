@@ -6,6 +6,10 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+## [1.4.0]
+
+Two PCs, one sheet: the PC you played on less recently no longer writes over the other's characters.
+
 ### Fixed
 
 - **Google Sheet, two PCs:** each export used to rewrite the sheet from that PC's own saved
