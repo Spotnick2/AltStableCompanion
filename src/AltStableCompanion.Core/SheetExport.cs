@@ -34,23 +34,41 @@ public sealed record SheetFilter(int FromRow, int ToRow);
 /// <summary>
 /// One tab the app owns: rewritten whole on every export. <see cref="RowHeights"/> and
 /// <see cref="ColumnWidths"/> are in pixels, one per row and per column; null is the default
-/// height, and a column fitted to its contents.
+/// height, and a column fitted to its contents. <see cref="Hidden"/>: the tab is hidden (the
+/// Data tab); the others leave the tab's own setting alone, a tab the player hid stays hidden.
 /// </summary>
 public sealed record SheetTable(string Title, IReadOnlyList<IReadOnlyList<SheetCell>> Rows, int FrozenColumns = 1,
     int FrozenRows = 1, IReadOnlyList<int?>? RowHeights = null, IReadOnlyList<int?>? ColumnWidths = null,
-    IReadOnlyList<SheetMerge>? Merges = null, SheetFilter? Filter = null)
+    IReadOnlyList<SheetMerge>? Merges = null, SheetFilter? Filter = null, bool Hidden = false)
 {
     public int Columns => Rows.Count == 0 ? 0 : Rows.Max(r => r.Count);
 }
 
 /// <summary>
-/// What the export read: one record per character, and the files it could not read.
+/// One account's say on who is hidden and forgotten, from its <c>AltStableConfig</c>, read from the
+/// same text as its roster. <see cref="HiddenStamp"/> is AltStable's <c>prefsStamps.characters</c>
+/// (Config.lua's GroupStamp: none, but a list that is not empty, is 1). <see cref="Forgotten"/> and
+/// <see cref="Unforgotten"/>: GUID to the decision's stamp - a forget's <c>forgottenAt</c>, else its
+/// <c>at</c> (an entry from before <c>forgottenAt</c>); an unforget's <c>at</c>. Only positive ones.
+/// </summary>
+public sealed record AccountConfig(IReadOnlySet<string> Hidden, long HiddenStamp,
+    IReadOnlyDictionary<string, long> Forgotten, IReadOnlyDictionary<string, long> Unforgotten)
+{
+    public static readonly AccountConfig None = new(new HashSet<string>(StringComparer.Ordinal), 0,
+        new Dictionary<string, long>(StringComparer.Ordinal), new Dictionary<string, long>(StringComparer.Ordinal));
+}
+
+/// <summary>
+/// What the export read: one record per character - the hidden ones too, the merge decides
+/// (#99) -, each account's <see cref="AccountConfig"/>, and the files it could not read.
 /// <see cref="NoAccounts"/>: the folder holds no account that uses AltStable - a wrong path, not
 /// an empty roster.
 /// </summary>
 public sealed record ExportRoster(IReadOnlyList<Dictionary<object, object?>> Characters, IReadOnlyList<string> Skipped,
-    bool NoAccounts = false)
+    bool NoAccounts = false, IReadOnlyList<AccountConfig>? Accounts = null)
 {
+    public IReadOnlyList<AccountConfig> Configs => Accounts ?? [];
+
     /// <summary>
     /// Whether this may replace what the sheet has: every account read, and at least one. An
     /// account whose roster is empty still counts - its export is an empty one.
@@ -222,6 +240,22 @@ public static class SheetExport
         new(2587, "Durotar Supply and Logistics"),
     ];
 
+    /// <summary>
+    /// Every field of a record that a tab draws, or that its order or a portrait reads: what the
+    /// Data tab keeps of a character (#99), and all it keeps. A field a tab starts to draw goes
+    /// here too, or the sheet shows it only for the characters this PC holds. <c>guid</c> is the
+    /// row's key; <c>drawn</c> says the armory has drawn the character, as some PC saw it.
+    /// </summary>
+    public static readonly IReadOnlyList<string> DrawnFields =
+    [
+        "name", "class", "faction", "level", "ilvl", "restPercent", "xpMax", "wellRested", "restedArea", "restTimestamp",
+        "lastUpdate", "money", "bind", "guild", "raceName", "race", "realm", "ruleset", "sexID", "gender",
+        "accountNumber", "drawn",
+        .. SkillColumns.SelectMany(s => new[] { s.Field, s.MaxField }),
+        .. AllReputations.Select(r => "rep_" + r.Id.ToString(CultureInfo.InvariantCulture)),
+        .. GearSlots.SelectMany(s => new[] { "gear_", "gearid_", "gearname_", "gearq_", "gearench_" }.Select(p => p + s.Key)),
+    ];
+
     // A standing, rep_<id> = 1 Hated .. 8 Exalted.
     private static readonly string[] StandingNames = ["", "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted"];
 
@@ -261,7 +295,8 @@ public static class SheetExport
 
     /// <summary>
     /// These files' <c>AltStableDB</c>, one record per GUID: the newer <c>lastUpdate</c> wins when
-    /// two accounts hold the same character, and one hidden in any account is left out. A file
+    /// two accounts hold the same character. Hidden ones are kept: whether they are hidden is the
+    /// merge's to say, with each account's <see cref="AccountConfig"/> and the sheet's (#99). A file
     /// that cannot be read (missing, or WoW is writing it), or that lacks the roster or the
     /// config table, is named in <see cref="ExportRoster.Skipped"/>; the export must not be
     /// written then. It would drop that account's rows, and could show a character only that
@@ -282,7 +317,7 @@ public static class SheetExport
         var accounts = list.Select(AccountOf).Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase).ToList();
         var newest = new Dictionary<string, Dictionary<object, object?>>(StringComparer.Ordinal);
-        var hidden = new HashSet<string>(StringComparer.Ordinal);
+        var configs = new List<AccountConfig>();
         var owner = new Dictionary<string, int>(StringComparer.Ordinal);    // the account that scans it
         var skipped = new List<string>();
         foreach (var path in list)
@@ -293,12 +328,12 @@ public static class SheetExport
             var roster = SavedVariablesReader.ParseRoster(text, path);
             if (roster.Problem is not null
                 || LuaTableScanner.ReadGlobal(text, SavedVariablesReader.RosterGlobal, out _) is not Dictionary<object, object?> db
-                || LuaTableScanner.ReadGlobal(text, SavedVariablesReader.ConfigGlobal, out _) is not Dictionary<object, object?>)
+                || LuaTableScanner.ReadGlobal(text, SavedVariablesReader.ConfigGlobal, out _) is not Dictionary<object, object?> config)
             {
                 skipped.Add(path);
                 continue;
             }
-            hidden.UnionWith(roster.Hidden);
+            configs.Add(ReadConfig(config, roster.Hidden));
             var account = accounts.FindIndex(a => string.Equals(a, AccountOf(path), StringComparison.OrdinalIgnoreCase)) + 1;
             foreach (var (key, entry) in db)
             {
@@ -315,9 +350,35 @@ public static class SheetExport
             if (owner.TryGetValue(guid, out var account)) e["accountNumber"] = (double)account;
             else e.Remove("accountNumber");
         }
-        var chars = newest.Where(kv => !hidden.Contains(kv.Key)).Select(kv => kv.Value).ToList();
+        var chars = newest.Values.ToList();
         chars.Sort(Order);
-        return new ExportRoster(chars, skipped);
+        return new ExportRoster(chars, skipped, Accounts: configs);
+    }
+
+    internal static AccountConfig ReadConfig(Dictionary<object, object?> config, IReadOnlySet<string> hidden)
+    {
+        static Dictionary<object, object?>? Table(Dictionary<object, object?> t, string key) =>
+            t.TryGetValue(key, out var v) ? v as Dictionary<object, object?> : null;
+        static long Positive(double? d) => d is double v && v > 0 && double.IsFinite(v) ? (long)v : 0;
+
+        var stamp = Positive(Table(config, "prefsStamps") is { } stamps ? Num(stamps, "characters") : null);
+        // Config.lua's GroupStamp: a choice made before there were stamps is the oldest one, 1;
+        // untouched defaults are nobody's, 0.
+        if (stamp == 0 && (hidden.Count > 0 || Table(config, "favouriteCharacters") is { Count: > 0 }
+            || (config.TryGetValue("sheetShowHidden", out var show) && show is true)))
+            stamp = 1;
+
+        Dictionary<string, long> Decisions(string key, Func<Dictionary<object, object?>, long> at)
+        {
+            var found = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var (k, v) in Table(config, key) ?? [])
+                if (k is string guid && ManifestWriter.IsSafeKey(guid) && v is Dictionary<object, object?> e && at(e) is > 0 and var s)
+                    found[guid] = s;
+            return found;
+        }
+        return new AccountConfig(hidden, stamp,
+            Decisions("forgottenCharacters", e => Positive(Num(e, "forgottenAt")) is > 0 and var f ? f : Positive(Num(e, "at"))),
+            Decisions("unforgottenCharacters", e => Positive(Num(e, "at"))));
     }
 
     // ...\WTF\Account\<account>\SavedVariables\AltStable.lua -> <account>

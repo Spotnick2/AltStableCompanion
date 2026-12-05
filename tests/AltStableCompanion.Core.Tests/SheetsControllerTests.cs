@@ -123,7 +123,7 @@ public sealed class SheetsControllerTests
             Assert.Equal("sheet-1", saved.GoogleSheetId);
             Assert.Equal(GoogleSheets.UrlOf("sheet-1"), saved.GoogleSheetUrl);
             Assert.Equal(saved.GoogleSheetUrl, c.Current.Sheets.Url);
-            Assert.Equal(["Characters", "Skills", "Reputations", "Gear"], google.Sheets["sheet-1"].Select(x => x.Title));
+            Assert.Equal(["Characters", "Skills", "Reputations", "Gear", "Data"], google.Sheets["sheet-1"].Select(x => x.Title));
             // Portraits from the armory on: Karuzo's avatar, the silhouette for the level 5.
             var formulas = google.Batches.Single().ToJsonString();
             Assert.Contains(Armory.AvatarUrl(Karuzo, sd: false)!, formulas);
@@ -271,7 +271,90 @@ public sealed class SheetsControllerTests
         Assert.Equal(0, google.Created);
         Assert.Equal("ours", Settings.Load(Data(t)).GoogleSheetId);
         Assert.Equal(GoogleSheets.UrlOf("ours"), c.Current.Sheets.Url);
-        Assert.Equal(["Characters", "Skills", "Reputations", "Gear"], google.Sheets["ours"].Select(x => x.Title));
+        Assert.Equal(["Characters", "Skills", "Reputations", "Gear", "Data"], google.Sheets["ours"].Select(x => x.Title));
+    }
+
+    // A spreadsheet the app wrote before, with its four tabs and - when given - its Data tab (id 5).
+    private static FakeGoogleService Written(string id, SheetData? data = null, JsonArray? values = null)
+    {
+        var google = new FakeGoogleService();
+        google.Sheets[id] = [.. new[] { "Characters", "Skills", "Reputations", "Gear" }.Select((x, i) => new GoogleSheets.Tab(i + 1, x, $"{x}#{i + 1}"))];
+        if (data is not null || values is not null)
+        {
+            google.Sheets[id].Add(new GoogleSheets.Tab(5, SheetData.Title, SheetData.Title + "#5"));
+            google.Values[(id, 5)] = values ?? SheetDataTests.Values(data!);
+        }
+        return google;
+    }
+
+    private static string WrittenTo(FakeGoogleService google, string id, long tab) => google.Values[(id, tab)].ToJsonString();
+
+    [Fact]
+    public void The_other_PC_newer_copy_stays_on_the_sheet()
+    {
+        // #99: this PC holds Karuzo at 25 (played long ago here); the laptop exported Karuzo at 60
+        // and a character this PC never saw.
+        using var t = Install(s => s with { GoogleSheetId = "ours", GoogleSheetUrl = GoogleSheets.UrlOf("ours") });
+        GoogleTokenStore.Save(Data(t), "refresh-1");
+        const string laptopOnly = "Player-6796-0000BEEF";
+        var google = Written("ours", SheetData.Empty with
+        {
+            Characters = new Dictionary<string, Dictionary<object, object?>>(StringComparer.Ordinal)
+            {
+                [Karuzo] = RosterMerge.Cut(RosterMergeTests.Char(Karuzo, ("name", "Karuzo"), ("level", 60), ("faction", "Horde"), ("lastUpdate", 1_700_000_000)), Karuzo),
+                [laptopOnly] = RosterMerge.Cut(RosterMergeTests.Char(laptopOnly, ("name", "Laptopia"), ("level", 33), ("faction", "Horde"), ("lastUpdate", 1_700_000_000)), laptopOnly),
+            },
+        });
+        using var c = Started(t, google);
+
+        c.ExportSheet();
+
+        Assert.StartsWith("Exported 3 characters", Exported(c));
+        var characters = WrittenTo(google, "ours", 1);
+        Assert.Contains("Laptopia", characters);
+        var back = SheetData.Parse(google.Values[("ours", 5)]);
+        Assert.Equal(60.0, back.Characters[Karuzo]["level"]);
+        Assert.Equal(33.0, back.Characters[laptopOnly]["level"]);
+        Assert.Equal(3, back.Characters.Count);
+    }
+
+    [Fact]
+    public void A_Data_tab_that_does_not_read_whole_writes_nothing_anywhere()
+    {
+        using var t = Install(s => s with { GoogleSheetId = "ours", GoogleSheetUrl = GoogleSheets.UrlOf("ours") });
+        GoogleTokenStore.Save(Data(t), "refresh-1");
+        var google = Written("ours", values: new JsonArray(new JsonArray(SheetData.Header), new JsonArray("char", "not a guid", 5, "{}")));
+        google.Sheets["another"] = [new GoogleSheets.Tab(1, "Characters", "Characters#1")];
+        using var c = Started(t, google);
+
+        c.ExportSheet();
+        var note = Exported(c);
+
+        Assert.StartsWith("Not exported: the spreadsheet's hidden Data tab could not be read (row 2:", note);
+        Assert.True(c.Current.Sheets.Problem);
+        Assert.Equal(0, google.Count(":batchUpdate"));
+        Assert.Equal(0, google.Created);
+        Assert.Equal(0, google.Count("GET www.googleapis.com/drive/v3/files "));
+        var saved = Settings.Load(Data(t));
+        Assert.Equal("ours", saved.GoogleSheetId);
+        Assert.Null(saved.SheetExportedThrough);
+    }
+
+    [Fact]
+    public void The_first_export_to_a_sheet_adds_its_Data_tab_without_a_word()
+    {
+        using var t = Install(s => s with { GoogleSheetId = "ours", GoogleSheetUrl = GoogleSheets.UrlOf("ours") });
+        GoogleTokenStore.Save(Data(t), "refresh-1");
+        var google = Written("ours");
+        using var c = Started(t, google);
+
+        c.ExportSheet();
+        var note = Exported(c);
+
+        Assert.StartsWith("Exported 2 characters", note);
+        Assert.DoesNotContain("Tabs added", note);
+        var data = Assert.Single(google.Sheets["ours"], x => x.Tag?.StartsWith(SheetData.Title + "#", StringComparison.Ordinal) == true);
+        Assert.Equal(2, SheetData.Parse(google.Values[("ours", data.Id)]).Characters.Count);
     }
 
     [Fact]
@@ -497,6 +580,8 @@ internal sealed class FakeGoogleService : HttpMessageHandler
 {
     private readonly Lock _gate = new();
     public Dictionary<string, List<GoogleSheets.Tab>> Sheets { get; } = new(StringComparer.Ordinal);
+    /// <summary>Each tab's cells as the last write left them, by spreadsheet and tab id: what a read of its values gives.</summary>
+    public Dictionary<(string Sheet, long Tab), JsonArray> Values { get; } = [];
     public List<string> Requests { get; } = [];
     public List<JsonArray> Batches { get; } = [];
     public List<string> Revoked { get; } = [];
@@ -592,6 +677,7 @@ internal sealed class FakeGoogleService : HttpMessageHandler
                 return Answer(new JsonObject { ["spreadsheetId"] = id, ["spreadsheetUrl"] = GoogleSheets.UrlOf(id) });
             }
             var (sheet, verb) = uri.AbsolutePath[(root.Length + 1)..].Split(':') is [var a, var b] ? (a, b) : (uri.AbsolutePath[(root.Length + 1)..], "");
+            if (sheet.EndsWith("/values", StringComparison.Ordinal)) sheet = sheet[..^"/values".Length];
             if (!Sheets.TryGetValue(sheet, out var tabs))
                 return Answer(new JsonObject { ["error"] = new JsonObject { ["code"] = 404, ["message"] = "Requested entity was not found." } }, HttpStatusCode.NotFound);
             if (request.Method == HttpMethod.Get)
@@ -606,6 +692,13 @@ internal sealed class FakeGoogleService : HttpMessageHandler
                     }).ToArray()),
                 });
             }
+            if (verb == "batchGetByDataFilter")
+            {
+                var tab = (long)JsonNode.Parse(body)!["dataFilters"]![0]!["gridRange"]!["sheetId"]!;
+                var range = new JsonObject { ["range"] = "Data!A1:Z1000", ["majorDimension"] = "ROWS" };
+                if (Values.TryGetValue((sheet, tab), out var rows) && rows.Count > 0) range["values"] = rows.DeepClone();
+                return Answer(new JsonObject { ["valueRanges"] = new JsonArray(new JsonObject { ["valueRange"] = range }) });
+            }
             if (verb == "batchUpdate")
             {
                 var requests = JsonNode.Parse(body)!["requests"]!.AsArray();
@@ -618,11 +711,33 @@ internal sealed class FakeGoogleService : HttpMessageHandler
                         var at = tabs.FindIndex(x => x.Id == (long)m["location"]!["sheetId"]!);
                         tabs[at] = tabs[at] with { Tag = (string)m["metadataValue"]! };
                     }
+                    if (r["updateCells"] is { } u) Values[(sheet, (long)u["range"]!["sheetId"]!)] = Plain(u["rows"]!.AsArray());
                 }
                 return Answer(new JsonObject());
             }
             return Answer(new JsonObject(), HttpStatusCode.BadRequest);
         }
+    }
+
+    // Written cells as Sheets reads them back (UNFORMATTED_VALUE): the value alone, "" for an empty
+    // cell, nothing after a row's last value, and no empty rows at the end.
+    internal static JsonArray Plain(JsonArray rows)
+    {
+        var plain = new List<JsonArray>();
+        foreach (var r in rows)
+        {
+            var cells = (r!["values"]?.AsArray() ?? []).Select(c => c?["userEnteredValue"] switch
+            {
+                { } v when v["stringValue"] is { } str => (JsonNode)(string)str!,
+                { } v when v["numberValue"] is { } num => (double)num!,
+                { } v when v["formulaValue"] is { } f => (string)f!,
+                _ => "",
+            }).ToList();
+            while (cells.Count > 0 && cells[^1] is JsonValue e && e.TryGetValue(out string? x) && x.Length == 0) cells.RemoveAt(cells.Count - 1);
+            plain.Add(new JsonArray([.. cells]));
+        }
+        while (plain.Count > 0 && plain[^1].Count == 0) plain.RemoveAt(plain.Count - 1);
+        return new JsonArray([.. plain]);
     }
 
     private static HttpResponseMessage Answer(JsonNode body, HttpStatusCode status = HttpStatusCode.OK) =>
