@@ -77,6 +77,15 @@ public sealed class GoogleApiException(string message, HttpStatusCode? status = 
         || (Status == HttpStatusCode.Forbidden && !RateLimited && Reasons.Any(r => DeniedReasons.Contains(r)));
 }
 
+/// <summary>A spreadsheet's Data tab (#99), and its tabs as they were listed to find it.</summary>
+public sealed class SheetRead
+{
+    internal SheetRead(SheetData data, IReadOnlyList<GoogleSheets.Tab> tabs) => (Data, Tabs) = (data, tabs);
+
+    public SheetData Data { get; }
+    internal IReadOnlyList<GoogleSheets.Tab> Tabs { get; }
+}
+
 /// <summary>A saved spreadsheet with none of the app's tabs: the player chooses a new one, nothing is written.</summary>
 public sealed class UnownedSheetException(string message) : Exception(message);
 
@@ -258,12 +267,46 @@ public sealed class GoogleSheets(HttpClient http, GoogleClient client)
     }
 
     /// <summary>
+    /// The spreadsheet's Data tab (#99), read before an export writes: <see cref="SheetData.Empty"/>
+    /// when it has none - the first export to it - or one with nothing in it. The tab is the one
+    /// tagged as the app's Data, whatever it is called now, and its cells are read by its id, so a
+    /// title the player changed needs no quoting. A spreadsheet holding none of the app's tabs throws
+    /// <see cref="UnownedSheetException"/>, as <see cref="WriteAsync"/> would; a tab that does not
+    /// read whole throws <see cref="SheetDataException"/>, and nothing is to be written.
+    /// </summary>
+    public async Task<SheetRead> ReadDataAsync(string accessToken, string spreadsheetId, CancellationToken ct)
+    {
+        var url = $"{SheetsUrl}/{Uri.EscapeDataString(spreadsheetId)}";
+        var tabs = await OwnTabsAsync(accessToken, url, ct);
+        if (tabs.FirstOrDefault(t => t.Tag == SheetData.Title) is not { } data) return new SheetRead(SheetData.Empty, tabs);
+        var answer = await SendAsync(HttpMethod.Post, url + "/values:batchGetByDataFilter", accessToken, new JsonObject
+        {
+            ["dataFilters"] = new JsonArray(new JsonObject { ["gridRange"] = new JsonObject { ["sheetId"] = data.Id } }),
+            ["majorDimension"] = "ROWS",
+            ["valueRenderOption"] = "UNFORMATTED_VALUE",
+        }, ct);
+        return new SheetRead(SheetData.Parse(answer["valueRanges"]?[0]?["valueRange"]?["values"] as JsonArray), tabs);
+    }
+
+    // The spreadsheet's tabs, which must include one of ours.
+    private async Task<List<Tab>> OwnTabsAsync(string accessToken, string url, CancellationToken ct)
+    {
+        var listing = await SendAsync(HttpMethod.Get,
+            url + "?fields=sheets(properties(sheetId,title),developerMetadata(metadataKey,metadataValue))", accessToken, null, ct);
+        var tabs = Tabs(listing).ToList();
+        if (!tabs.Any(t => t.Tag is not null))
+            throw new UnownedSheetException("the spreadsheet holds none of AltStable Companion's tabs (made before they were tagged, or all deleted)");
+        return tabs;
+    }
+
+    /// <summary>
     /// Rewrites the app's tabs whole, in one atomic batch. The app's tabs are the ones carrying
     /// its tag, never a title: a tab the player renamed is still ours, and a tab of theirs that
     /// took one of our names is still theirs. One of ours the player deleted is added back, and
     /// tagged, in the same batch that fills it - so a reply lost on the way leaves nothing for a
     /// retry to lose track of: the tag is on the sheet, not in a file here (Codex on #83).
-    /// Returns the titles of the tabs it had to add.
+    /// Returns the titles of the tabs it had to add. <paramref name="read"/>: the tabs as
+    /// <see cref="ReadDataAsync"/> just listed them, so they are not listed twice.
     /// <para>
     /// The spreadsheet must hold at least one of the app's tabs - one it just created does, its
     /// tabs are tagged as they are made. One that holds none - written before the tags, or every tab of ours
@@ -272,14 +315,10 @@ public sealed class GoogleSheets(HttpClient http, GoogleClient client)
     /// </para>
     /// </summary>
     public async Task<IReadOnlyList<string>> WriteAsync(string accessToken, string spreadsheetId,
-        IReadOnlyList<SheetTable> tables, CancellationToken ct)
+        IReadOnlyList<SheetTable> tables, CancellationToken ct, SheetRead? read = null)
     {
         var url = $"{SheetsUrl}/{Uri.EscapeDataString(spreadsheetId)}";
-        var listing = await SendAsync(HttpMethod.Get,
-            url + "?fields=sheets(properties(sheetId,title),developerMetadata(metadataKey,metadataValue))", accessToken, null, ct);
-        var tabs = Tabs(listing).ToList();
-        if (!tabs.Any(t => t.Tag is not null))
-            throw new UnownedSheetException("the spreadsheet holds none of AltStable Companion's tabs (made before they were tagged, or all deleted)");
+        var tabs = read?.Tabs ?? await OwnTabsAsync(accessToken, url, ct);
         var (ids, adds) = PlanTabs(tables, tabs, () => Random.Shared.Next(1, int.MaxValue));
         var requests = new JsonArray();
         foreach (var (id, tabTitle, table) in adds)
@@ -358,28 +397,32 @@ public sealed class GoogleSheets(HttpClient http, GoogleClient client)
         {
             var id = sheetIds[t.Title];
             var columns = Math.Max(t.Columns, 1);
+            var properties = new JsonObject
+            {
+                ["sheetId"] = id,
+                ["gridProperties"] = new JsonObject
+                {
+                    ["rowCount"] = Math.Max(t.Rows.Count, 1),
+                    ["columnCount"] = columns,
+                    ["frozenRowCount"] = Math.Max(0, Math.Min(t.FrozenRows, t.Rows.Count - 1)),
+                    ["frozenColumnCount"] = Math.Min(t.FrozenColumns, columns - 1),
+                    ["hideGridlines"] = true,
+                },
+            };
+            var fields = "gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount,hideGridlines)";
+            // Only the Data tab is hidden on purpose; any other tab keeps the player's own setting.
+            if (t.Hidden)
+            {
+                properties["hidden"] = true;
+                fields += ",hidden";
+            }
             // First what the last export laid over the tab - its merges, its filter - so nothing of
             // it is left on a smaller grid, or stands in the way of shrinking it.
             requests.Add(new JsonObject { ["unmergeCells"] = new JsonObject { ["range"] = new JsonObject { ["sheetId"] = id } } });
             requests.Add(new JsonObject { ["clearBasicFilter"] = new JsonObject { ["sheetId"] = id } });
             requests.Add(new JsonObject
             {
-                ["updateSheetProperties"] = new JsonObject
-                {
-                    ["properties"] = new JsonObject
-                    {
-                        ["sheetId"] = id,
-                        ["gridProperties"] = new JsonObject
-                        {
-                            ["rowCount"] = Math.Max(t.Rows.Count, 1),
-                            ["columnCount"] = columns,
-                            ["frozenRowCount"] = Math.Max(0, Math.Min(t.FrozenRows, t.Rows.Count - 1)),
-                            ["frozenColumnCount"] = Math.Min(t.FrozenColumns, columns - 1),
-                            ["hideGridlines"] = true,
-                        },
-                    },
-                    ["fields"] = "gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount,hideGridlines)",
-                },
+                ["updateSheetProperties"] = new JsonObject { ["properties"] = properties, ["fields"] = fields },
             });
             requests.Add(new JsonObject
             {

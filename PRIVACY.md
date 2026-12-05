@@ -56,7 +56,8 @@ with Google.
 - **What it reads from Google.**
   - From the spreadsheet it created, before each export: the ID and title of each tab, tabs
     you added included, and the labels it put on its own tabs, so it rewrites its own tabs
-    and leaves yours alone.
+    and leaves yours alone. Then the contents of its own hidden **Data** tab (below), so
+    that two PCs exporting to the same spreadsheet keep each other's characters.
   - From your Drive, when the address it kept no longer works (a new PC, a reinstall, the
     spreadsheet deleted): the IDs of the spreadsheets it created, and whether each is in the
     trash, so it can write the same one again instead of making another.
@@ -65,6 +66,16 @@ with Google.
   hearthstone, guild, race, realm and its ruleset, professions and skills, reputations,
   equipped items and enchants. Accounts appear as 1, 2, ...; your account names stay on your
   PC. The spreadsheet is yours, in your Drive, shared with nobody unless you share it.
+  - It also holds a hidden tab, **Data**. For each character the other tabs show, it has
+    the character's GUID (the game's identifier for it), when it was last played, whether
+    the armory has drawn it, and the same values the other tabs show, unformatted. It
+    also has the GUIDs of the characters you hid, and of those you forgot or brought back in
+    AltStable, each with the time of that choice. A hidden character's data is not in it,
+    and no forgotten character's name.
+  - Who is hidden follows the hidden list changed most recently on any of your PCs, as
+    AltStable's settings sync does. The app only sees each PC's saved files, so a change
+    to the character settings on a PC that never saw a hide replaces the list, and can
+    put that character's data back in the spreadsheet.
 - **When.** When you press Connect, Export now or Disconnect, and on its own: **Export on its
   own** is ticked when you connect, so by default the app exports 15 minutes after the game
   has closed and stayed closed, when AltStable has saved something new. The delay is yours
@@ -108,4 +119,4 @@ any person, and not used to train any AI model.
 
 Open an issue at <https://github.com/Spotnick2/AltStableCompanion/issues>.
 
-Last updated: 2026-11-20.
+Last updated: 2026-12-05.

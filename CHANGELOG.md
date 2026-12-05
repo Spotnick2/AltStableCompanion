@@ -6,6 +6,24 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Google Sheet, two PCs:** each export used to rewrite the sheet from that PC's own saved
+  files only. With the app on a desktop and a laptop, the PC played on less recently wrote
+  its older copies over the characters the other one had levelled. The sheet now keeps a
+  hidden **Data** tab, and each export merges it first: for each character, the copy played
+  most recently wins, whichever PC holds it, and a character only one PC knows stays. Hidden
+  and forgotten characters follow AltStable's own rules across PCs; the README's "Two PCs,
+  one sheet" has the details and the limits. Update the app on both PCs: an older version
+  ignores the Data tab and goes on writing its own copies until the newer one exports again.
+
+### Changed
+
+- **Google Sheet, hidden characters:** with several accounts on one PC, the hidden list
+  changed most recently decides, as AltStable's settings sync does. Before, a character
+  hidden in any account was left out. The two differ only when the accounts' lists were not
+  synced.
+
 ## [1.3.3]
 
 A capture stays the portrait when only AltStable's way of reading the cloak or helm changed.

@@ -49,7 +49,7 @@ public sealed class SheetExportTests : IDisposable
         var a = Store("A", Db(Record("Player-1-01", ("name", "Shown")), Record("Player-1-02", ("name", "Hidden"))));
         var b = Store("B", "AltStableDB = {\n}\nAltStableConfig = {\n[\"hiddenCharacters\"] = {\n[\"Player-1-02\"] = true,\n},\n}\n");
 
-        var roster = SheetExport.Load([a, b]);
+        var roster = RosterMerge.Merge(SheetExport.Load([a, b]), SheetData.Empty, new HashSet<string>());
 
         Assert.Equal(["Shown"], roster.Characters.Select(c => c["name"]));
     }

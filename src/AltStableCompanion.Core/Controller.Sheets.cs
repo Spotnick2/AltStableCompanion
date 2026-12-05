@@ -343,10 +343,18 @@ public sealed partial class Controller
             else
             {
                 var now = _clock();
-                // The renders the app holds: an avatar for those, the silhouette for everyone else.
-                var avatars = armory ? new AvatarSource(sd, new HashSet<string>(
-                    new CutoutFolder(install.CutoutAddonDir).ArmoryRenders().Keys, StringComparer.Ordinal)) : null;
-                var tables = SheetExport.Build(roster.Characters, new DateTimeOffset(now).ToUnixTimeSeconds(), avatars, palette);
+                // The renders the app holds - and, through the sheet, the ones another PC's app
+                // holds: an avatar for those, the silhouette for everyone else.
+                var drawnHere = new HashSet<string>(new CutoutFolder(install.CutoutAddonDir).ArmoryRenders().Keys, StringComparer.Ordinal);
+                MergedRoster? merged = null;
+                // What goes into a spreadsheet depends on what its Data tab holds (#99).
+                IReadOnlyList<SheetTable> Compose(SheetData sheet)
+                {
+                    merged = RosterMerge.Merge(roster, sheet, drawnHere);
+                    var avatars = armory ? new AvatarSource(sd, merged.Drawn) : null;
+                    return [.. SheetExport.Build(merged.Characters, new DateTimeOffset(now).ToUnixTimeSeconds(), avatars, palette),
+                        merged.Data.ToTable()];
+                }
                 using var http = new HttpClient(hooks.Http()) { Timeout = GoogleTimeout };
                 var google = new GoogleSheets(http, hooks.Client);
                 var access = await google.AccessTokenAsync(token, stop);
@@ -355,7 +363,7 @@ public sealed partial class Controller
                 IReadOnlyList<string>? added = null;     // null until a spreadsheet took the export
                 if (sheetId is not null)
                 {
-                    (added, lost) = await TryWriteAsync(google, access, sheetId, tables, stop, checkTrash: true);
+                    (added, lost) = await TryWriteAsync(google, access, sheetId, Compose, stop, checkTrash: true);
                 }
                 // None saved, or it is gone: the app's own spreadsheet, if the player has one -
                 // one spreadsheet, not one more each time the settings are lost.
@@ -365,7 +373,7 @@ public sealed partial class Controller
                     await foreach (var id in google.OwnSpreadsheetsAsync(access, stop))
                     {
                         if (id == sheetId) continue;
-                        (added, _) = await TryWriteAsync(google, access, id, tables, stop, checkTrash: false);
+                        (added, _) = await TryWriteAsync(google, access, id, Compose, stop, checkTrash: false);
                         if (added is null) continue;
                         SaveSheet(id, GoogleSheets.UrlOf(id), session);
                         url = GoogleSheets.UrlOf(id);
@@ -377,6 +385,8 @@ public sealed partial class Controller
                 var made = false;
                 if (added is null)
                 {
+                    // A new spreadsheet has no Data tab: this PC's characters alone.
+                    var tables = Compose(SheetData.Empty);
                     var (id, address) = await google.CreateAsync(access, SheetTitle, tables.Select(t => t.Title), stop);
                     // Kept before it is filled: a write that fails now must not make another one next time.
                     SaveSheet(id, address, session);
@@ -385,10 +395,12 @@ public sealed partial class Controller
                     _log?.Write(lost is null ? "google: a spreadsheet was made" : $"google: the saved spreadsheet {lost}; a new one was made");
                     added = await google.WriteAsync(access, id, tables, stop);
                 }
-                note = SheetText.Exported(roster.Characters.Count, now, made, lost, added, found: found);
+                var count = merged!.Characters.Count;
+                // The Data tab is hidden: the player is not told it was added.
+                note = SheetText.Exported(count, now, made, lost, [.. added.Where(t => t != SheetData.Title)], found: found);
                 problem = false;
                 SaveExported(through, session);
-                _log?.Write($"google: exported {roster.Characters.Count} characters"
+                _log?.Write($"google: exported {count} characters"
                     + (added.Count > 0 ? $"; added back {string.Join(", ", added)}" : ""));
             }
         }
@@ -466,14 +478,17 @@ public sealed partial class Controller
         Changed?.Invoke();
     }
 
-    // The export, into this spreadsheet: the tabs it added back, or null and why it was not used.
+    // The export, into this spreadsheet: its Data tab read and merged, then the tabs written. The
+    // tabs it added back, or null and why it was not used. A Data tab that does not read whole
+    // throws: the export stops there, writing nothing and trying no other spreadsheet (Codex on #99).
     private static async Task<(IReadOnlyList<string>? Added, string? Lost)> TryWriteAsync(GoogleSheets google, string access,
-        string id, IReadOnlyList<SheetTable> tables, CancellationToken stop, bool checkTrash)
+        string id, Func<SheetData, IReadOnlyList<SheetTable>> compose, CancellationToken stop, bool checkTrash)
     {
         try
         {
             if (checkTrash && await google.TrashedAsync(access, id, stop)) return (null, SheetText.LostTrashed);
-            return (await google.WriteAsync(access, id, tables, stop), null);
+            var read = await google.ReadDataAsync(access, id, stop);
+            return (await google.WriteAsync(access, id, compose(read.Data), stop, read), null);
         }
         catch (UnownedSheetException)
         {
@@ -498,7 +513,10 @@ public static class SheetText
         + "the spreadsheets it creates itself. It cannot see anything else in your Google Drive. Export now writes every "
         + "character AltStable has, except those you hid, into a spreadsheet named \"AltStable\" in your Drive, on four tabs: "
         + "Characters (level, item level, rested XP, which account as 1, 2..., gold, hearthstone, guild, when it was last "
-        + "played, race, the realm's ruleset), Skills, Reputations and Gear. "
+        + "played, race, the realm's ruleset), Skills, Reputations and Gear, and a fifth, hidden tab, Data, which each export reads "
+        + "back first so that two PCs writing the same spreadsheet keep each other's characters: for each one shown, its GUID, when "
+        + "it was last played and the same values unformatted, plus the GUIDs of the characters you hid, forgot or brought back in "
+        + "AltStable, with the time of each choice. "
         + "The app talks to oauth2.googleapis.com to sign in, sheets.googleapis.com to write, and www.googleapis.com (Drive) "
         + "to find the spreadsheet it made before and whether it is in the trash, only when you press Connect, "
         + "Export now or Disconnect - and, with \"Export on its own\" ticked (it is, once you connect), once the game has been "
@@ -551,6 +569,9 @@ public static class SheetText
 
     public static string ExportFailed(Exception ex) => ex switch
     {
+        SheetDataException { Newer: true } => "Not exported: the spreadsheet was last written by a newer AltStable Companion. Update this one.",
+        SheetDataException d => $"Not exported: the spreadsheet's hidden Data tab could not be read ({d.Message}). "
+            + "Delete that tab to start over from this PC's characters.",
         GoogleApiException { RateLimited: true } => "Not exported: Google asked to slow down. Try again in a minute.",
         GoogleApiException g => "Not exported: " + g.Message,
         HttpRequestException or TaskCanceledException => "Not exported: Google could not be reached.",

@@ -214,13 +214,42 @@ you connect, in Settings → **Google Sheet**.
     quality when you hover it, and the item's Wowhead page when you click it), then the
     enchants, for the slots any character has one on.
 
-  The app rewrites its own four tabs whole each time. Tabs you add are never touched, so
+  The app rewrites its own four tabs whole each time, and a fifth, hidden one, **Data**
+  (see "Two PCs, one sheet" below). Tabs you add are never touched, so
   your own formulas can point at its tabs. Renaming its tabs, or the spreadsheet, is fine. If
   you delete one of its tabs, the next export puts it back. There is only ever one: on a new
   PC, or after a reinstall, the app finds the spreadsheet it made before and goes on writing
   it. If that one is gone or in the trash, the next export makes a new one, and says so.
 - **Nothing is written unless every account was read.** If the game is writing an account's
   file at that moment, the export stops and says which account; try again a moment later.
+- **Two PCs, one sheet.** WoW keeps AltStable's saved files on each PC, and never copies
+  them between PCs. So if you play on a desktop and a laptop, each with this app connected
+  to the same Google account, the sheet is where the two meet. Each export first reads the
+  hidden **Data** tab: the characters the last export wrote, from whichever PC, with the time
+  each was last played. For each character the copy played most recently is kept, from
+  this PC or from the sheet, so the PC you played on less recently no longer writes older
+  levels and gear over the other's. A character only one PC knows stays on the sheet.
+  - **Hidden characters:** AltStable keeps one time for all its character settings
+    together (hidden characters, favourites, "show hidden"). The list changed most recently,
+    on any PC, decides who is hidden, as AltStable's own settings sync does. A hidden
+    character is left out of every tab, the Data tab too. But the app only sees each PC's
+    saved files: if you hide a character on one PC, then change any of those settings on a
+    PC that never saw that hide, that PC's list wins and the character shows again. Hide it
+    there too.
+  - **Forgotten characters** (AltStable's `/alts forget`): a character forgotten on either PC
+    leaves the sheet, and comes back only if it is played after the forget, as in AltStable.
+  - **A character no PC has any more**, but never forgotten (say, after deleting AltStable's
+    saved files), stays on the sheet. To remove it: in the spreadsheet, show the hidden
+    **Data** tab (View → Hidden sheets → Data), delete the `char` row that holds that
+    character's name, and hide the tab again (right-click its name → Hide sheet). The next export leaves it out.
+  - **Deleting the Data tab** starts over: the next export writes only that PC's
+    characters, and the other PC's come back at its next export. If the Data tab cannot be
+    read (edited by hand, say), the export stops and says so rather than lose the other PC's
+    characters; deleting the tab is the way out. A Data tab written by a newer version of
+    the app stops an older one too: update both PCs.
+  - **Two exports at the same moment** from both PCs: the one that writes second wins, and
+    the other PC's changes are back at its next export (Export now, or its next automatic
+    one).
 - **Pictures.** The section icons come from this project's page on GitHub. With
   [portraits from the armory](#portraits-from-the-armory-optional) on, each character's small
   armory picture shows in the Portrait column (a click opens the full one), or the armory's
@@ -242,7 +271,7 @@ logged, and never in diagnostics. What the app sends, and when: when you press *
 closed after a new save (see above), to `oauth2.googleapis.com` (the sign-in),
 `sheets.googleapis.com` (the spreadsheet) and `www.googleapis.com` (Drive: only to find the
 spreadsheet it made, and whether it is in the trash), carrying the fields listed above and
-nothing else.
+nothing else. Each export also reads back the app's own Data tab.
 
 ## Updates
 
