@@ -5,15 +5,16 @@ namespace AltStableCompanion.Core;
 /// <summary>
 /// One request to an API the player's own client is used with (Battle.net, Warcraft Logs): the
 /// app's User-Agent, a deadline, no redirects (the handler's), a capped body. The status, the
-/// body of a 200 (and of any other answer, when <c>errorBodies</c>), the Retry-After of any
-/// answer, or a problem that names the host at most: never a header, so never a secret or a token.
+/// body of a 200 (and of an answer with the status <c>errorBodyOn</c>, when it can be read), the
+/// Retry-After of any answer, or a problem that names the host at most: never a header, so never
+/// a secret or a token.
 /// </summary>
 internal static class ApiHttp
 {
     public const int ErrorBytes = 16 * 1024;
 
     public static async Task<(int Code, byte[]? Body, TimeSpan? RetryAfter, string? Problem)> SendAsync(Func<HttpMessageHandler> handler,
-        string version, HttpRequestMessage request, int maxBytes, TimeSpan timeout, CancellationToken ct, bool errorBodies = false)
+        string version, HttpRequestMessage request, int maxBytes, TimeSpan timeout, CancellationToken ct, int? errorBodyOn = null)
     {
         request.Headers.UserAgent.ParseAdd("AltStableCompanion/" + ArmoryClient.SafeVersion(version));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -26,9 +27,23 @@ internal static class ApiHttp
             var retry = ArmoryClient.RetryAfter(response, response.Headers.Date);
             if (code != (int)HttpStatusCode.OK)
             {
-                // An error's body is only read for what it says, so a short one, or none.
-                var said = errorBodies && response.Content.Headers.ContentLength is null or <= ErrorBytes
-                    ? await ArmoryClient.ReadCapped(response.Content, ErrorBytes, deadline.Token) : null;
+                // An error's body is read only where the caller looks at what it says, and only a
+                // short one. One that stalls or breaks is not read: the answer is still this status
+                // and its Retry-After (Codex on #111).
+                byte[]? said = null;
+                if (code == errorBodyOn && response.Content.Headers.ContentLength is null or <= ErrorBytes)
+                {
+                    try
+                    {
+                        said = await ArmoryClient.ReadCapped(response.Content, ErrorBytes, deadline.Token);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException)
+                    {
+                    }
+                }
                 return (code, said, retry, null);
             }
             if (response.Content.Headers.ContentLength > maxBytes) return (0, null, null, "the answer is too big");

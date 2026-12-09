@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.AccessControl;
 using System.Text;
 using System.Text.Json;
 using AltStableCompanion.Core;
@@ -114,7 +115,10 @@ public class WarcraftLogsApiTests
         token = HttpStatusCode.OK;
         var error = await logs.TestAsync(FakeLogs.Client, Always, default);
         Assert.Equal(WarcraftLogsStatus.Failed, error.Status);
-        Assert.Equal("the API said: Cannot query field \"frozen\" on type \"Zone\". Second line", error.Problem);
+        Assert.Equal("the API answered with an error", error.Problem);
+        Assert.Equal("Cannot query field \"frozen\" on type \"Zone\". Second line", error.Said);
+        Assert.Equal("Warcraft Logs could not be asked: the API answered with an error. It said: Cannot query field \"frozen\" on type \"Zone\". Second line",
+            WarcraftLogsApi.TestText(error));
 
         api = HttpStatusCode.TooManyRequests;
         var spent = await logs.TestAsync(FakeLogs.Client, Always, default);
@@ -199,6 +203,84 @@ public class WarcraftLogsApiTests
     }
 
     [Fact]
+    public async Task A_token_across_the_cut_of_a_long_error_leaves_no_part_of_it()
+    {
+        var said = new string('x', 190) + " " + FakeLogs.Token + " and more";
+        var cdn = new FakeCdn
+        {
+            Respond = r => FakeLogs.IsToken(r) ? FakeLogs.TokenOk()
+                : FakeBattleNet.Json(JsonSerializer.Serialize(new { errors = new[] { new { message = said } } })),
+        };
+        var error = await Api(cdn).TestAsync(FakeLogs.Client, Always, default);
+        Assert.Equal(new string('x', 190) + " [hidden] ...", error.Said);         // cut at 200
+        Assert.DoesNotContain(FakeLogs.Token[..6], error.Said);
+    }
+
+    [Fact]
+    public async Task A_429_whose_body_stalls_is_still_a_spent_hour_with_its_wait()
+    {
+        var cdn = new FakeCdn
+        {
+            Respond = r =>
+            {
+                if (FakeLogs.IsToken(r)) return FakeLogs.TokenOk();
+                var answer = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StreamContent(new StalledStream()) };
+                answer.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(600));
+                return answer;
+            },
+        };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var spent = await Api(cdn).TestAsync(FakeLogs.Client, Always, default);
+        Assert.Equal(WarcraftLogsStatus.Spent, spent.Status);
+        Assert.Equal(TimeSpan.FromSeconds(600), spent.RetryAfter);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "a 429's body is not read");
+    }
+
+    [Fact]
+    public async Task An_error_body_that_stalls_or_breaks_leaves_the_status_and_its_wait()
+    {
+        foreach (var content in new HttpContent[] { new StreamContent(new StalledStream()), new StreamContent(new StalledStream(broken: true)) })
+        {
+            var cdn = new FakeCdn
+            {
+                Respond = _ =>
+                {
+                    var answer = new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = content };
+                    answer.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(120));
+                    return answer;
+                },
+            };
+            using var request = new HttpRequestMessage(HttpMethod.Post, WarcraftLogsApi.ApiUrl);
+            var (code, body, retry, problem) = await ApiHttp.SendAsync(() => cdn, "1.6.0", request, 1024, TimeSpan.FromMilliseconds(300), default, errorBodyOn: 401);
+            Assert.Equal((401, null, TimeSpan.FromSeconds(120), null), (code, body, retry, problem));
+        }
+    }
+
+    /// <summary>A body that never comes (until the read is cancelled), or breaks.</summary>
+    private sealed class StalledStream(bool broken = false) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct)
+        {
+            if (broken) throw new IOException("the connection broke");
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+    }
+
+    [Fact]
     public void A_raid_is_found_whatever_its_apostrophe_case_or_spacing()
     {
         WarcraftLogsZone Z(int id, string name) => new(id, name, false, null, []);
@@ -235,16 +317,82 @@ public class WarcraftLogsClientStoreTests
         WarcraftLogsClientStore.Remove(dir);
         Assert.False(File.Exists(WarcraftLogsClientStore.PathIn(dir)));
         Assert.True(File.Exists(BlizzardClientStore.PathIn(dir)));
+        WarcraftLogsClientStore.Remove(dir);                           // not there: no error
+        WarcraftLogsClientStore.Remove(Path.Combine(t.Root, "nowhere"));
+    }
+
+    [Fact]
+    public void A_client_file_this_user_cannot_see_is_still_deleted()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var t = new TempInstall();
+        var dir = Path.Combine(t.Root, "data");
+        WarcraftLogsClientStore.Save(dir, FakeLogs.Client);
+        var file = WarcraftLogsClientStore.PathIn(dir);
+        using (Acl.Deny(dir, FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes))
+        using (Acl.Deny(file, FileSystemRights.ReadAttributes | FileSystemRights.ReadData | FileSystemRights.ReadExtendedAttributes))
+        {
+            Assert.False(File.Exists(file));                           // what File.Exists says of it
+            WarcraftLogsClientStore.Remove(dir);
+        }
+        Assert.False(File.Exists(file));
+    }
+}
+
+/// <summary>A deny rule for this Windows user on a file or folder, lifted on Dispose (Windows only).</summary>
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+internal sealed class Acl : IDisposable
+{
+    private readonly string _path;
+    private readonly FileSystemAccessRule _rule;
+
+    private Acl(string path, FileSystemRights rights)
+    {
+        _path = path;
+        _rule = new FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!, rights, AccessControlType.Deny);
+        Change(s => s.AddAccessRule(_rule));
+    }
+
+    public static Acl Deny(string path, FileSystemRights rights) => new(path, rights);
+
+    public void Dispose()
+    {
+        try
+        {
+            Change(s => s.RemoveAccessRule(_rule));
+        }
+        catch (FileNotFoundException)
+        {
+            // Deleted meanwhile: its rule went with it.
+        }
+    }
+
+    private void Change(Action<FileSystemSecurity> change)
+    {
+        if (Directory.Exists(_path))
+        {
+            var d = new DirectoryInfo(_path);
+            var s = d.GetAccessControl();
+            change(s);
+            d.SetAccessControl(s);
+        }
+        else
+        {
+            var f = new FileInfo(_path);
+            var s = f.GetAccessControl();
+            change(s);
+            f.SetAccessControl(s);
+        }
     }
 }
 
 public class WarcraftLogsControllerTests
 {
-    private static Controller Started(TempInstall t, FakeCdn cdn, bool saved = false)
+    private static Controller Started(TempInstall t, FakeCdn cdn, bool saved = false, bool restart = false)
     {
         var data = ArmoryWorkerTests.Data(t);
         if (saved) WarcraftLogsClientStore.Save(data, FakeLogs.Client);
-        new Settings { Started = true, WowFlavorDir = t.Install.FlavorDir, Armory = false }.Save(data);
+        if (!restart) new Settings { Started = true, WowFlavorDir = t.Install.FlavorDir, Armory = false }.Save(data);
         var c = new Controller(new StartupOptions(DataDir: data), () => throw new InvalidOperationException("detection was used"), logsHttp: () => cdn);
         c.Start();
         return c;
@@ -354,6 +502,92 @@ public class WarcraftLogsControllerTests
         held.Set();
         Assert.Equal("The client changed meanwhile: test it again.", await test);
         Assert.Equal(ApiClientState.Saved, c.Current.WarcraftLogsClient);
+    }
+
+    [Fact]
+    public async Task An_api_error_echoing_the_token_and_the_client_shows_neither_and_its_words_are_not_logged()
+    {
+        using var t = new TempInstall();
+        var said = $"Echoed: Bearer {FakeLogs.Token}, client 9f1e-client-77, secret {FakeLogs.Secret}";
+        var cdn = new FakeCdn
+        {
+            Respond = r => FakeLogs.IsToken(r) ? FakeLogs.TokenOk()
+                : FakeBattleNet.Json(JsonSerializer.Serialize(new { errors = new[] { new { message = said } }, data = (object?)null })),
+        };
+        using var c = Started(t, cdn, saved: true);
+        var text = await c.TestWarcraftLogsClientAsync();
+        Assert.Equal("Warcraft Logs could not be asked: the API answered with an error. It said: Echoed: Bearer [hidden], client [hidden], secret [hidden]", text);
+
+        var log = File.ReadAllText(c.LogPath);
+        Assert.Contains("warcraft logs: the API client was tested: the API answered with an error", log);
+        var diagnostics = File.ReadAllText(c.SaveDiagnostics(Path.Combine(t.Root, "out"), t.Root));
+        foreach (var hidden in new[] { FakeLogs.Token, FakeLogs.Secret, "9f1e-client-77", "Echoed" })
+        {
+            Assert.DoesNotContain(hidden, log);
+            Assert.DoesNotContain(hidden, diagnostics);
+        }
+    }
+
+    [Fact]
+    public void A_client_file_that_cannot_be_deleted_is_not_said_removed_and_is_not_used_at_the_next_start()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var t = new TempInstall();
+        var data = ArmoryWorkerTests.Data(t);
+        using (var c = Started(t, new FakeCdn(), saved: true))
+        using (DeniedDelete(data))
+        {
+            Assert.Equal(PassText.WarcraftLogsState(ApiClientState.NotDeleted), c.RemoveWarcraftLogsClient());
+            Assert.Equal(ApiClientState.NotDeleted, c.Current.WarcraftLogsClient);
+        }
+        Assert.True(Settings.Load(data).WarcraftLogsRemoved);
+        Assert.True(File.Exists(WarcraftLogsClientStore.PathIn(data)));
+        using (var c = Started(t, new FakeCdn(), restart: true))
+        {
+            Assert.Equal(ApiClientState.None, c.Current.WarcraftLogsClient);   // deleted at this start, never used
+            Assert.False(Settings.Load(data).WarcraftLogsRemoved);
+            Assert.False(File.Exists(WarcraftLogsClientStore.PathIn(data)));
+        }
+    }
+
+    [Fact]
+    public void A_remove_that_can_neither_delete_the_file_nor_save_the_settings_says_so()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var t = new TempInstall();
+        var data = ArmoryWorkerTests.Data(t);
+        using var c = Started(t, new FakeCdn(), saved: true);
+        File.SetAttributes(Path.Combine(data, "settings.json"), FileAttributes.ReadOnly);
+        try
+        {
+            using (DeniedDelete(data))
+            {
+                Assert.Equal(PassText.ApiClientNotRemoved(WarcraftLogsClientStore.FileName), c.RemoveWarcraftLogsClient());
+            }
+            Assert.Equal(ApiClientState.NotDeleted, c.Current.WarcraftLogsClient);
+        }
+        finally
+        {
+            File.SetAttributes(Path.Combine(data, "settings.json"), FileAttributes.Normal);
+        }
+    }
+
+    // The client's file cannot be deleted, and File.Exists says it is not there (measured 2026-12-09).
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static IDisposable DeniedDelete(string data)
+    {
+        var file = Acl.Deny(WarcraftLogsClientStore.PathIn(data), FileSystemRights.Delete | FileSystemRights.ReadAttributes | FileSystemRights.ReadData);
+        var dir = Acl.Deny(data, FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes | FileSystemRights.DeleteSubdirectoriesAndFiles);
+        return new Both(dir, file);
+    }
+
+    private sealed class Both(IDisposable first, IDisposable second) : IDisposable
+    {
+        public void Dispose()
+        {
+            first.Dispose();
+            second.Dispose();
+        }
     }
 
     [Fact]

@@ -100,8 +100,10 @@ public sealed partial class Controller
         bool removed;
         lock (_gate) removed = _settings.WarcraftLogsRemoved;
         if (removed == deleted) Save(s => s with { WarcraftLogsRemoved = !deleted }, quiet: true);
+        bool unsaved;
         lock (_gate)
         {
+            unsaved = _saveOwed;
             _logsClient = null;
             _logsUnreadable = false;
             _logsNotDeleted = !deleted;
@@ -112,7 +114,8 @@ public sealed partial class Controller
         _logs?.Forget();
         _log?.Write(deleted ? "warcraft logs: the API client was removed" : "warcraft logs: the API client is no longer used; its file is still there");
         Changed?.Invoke();
-        return deleted ? null : PassText.WarcraftLogsState(ApiClientState.NotDeleted);
+        // Neither the file deleted nor the settings saved: nothing stops the next start using it.
+        return deleted ? null : unsaved ? PassText.ApiClientNotRemoved(WarcraftLogsClientStore.FileName) : PassText.WarcraftLogsState(ApiClientState.NotDeleted);
     }
 
     private bool DeleteWarcraftLogsClient()
@@ -170,6 +173,8 @@ public sealed partial class Controller
         }
         else
         {
+            // The app's own words only: what the API said (test.Said) is not logged, so it is
+            // never in diagnostics.
             _log?.Write("warcraft logs: the API client was tested: " + (test.Problem ?? test.Status.ToString()));
         }
         Changed?.Invoke();

@@ -50,7 +50,13 @@ public enum WarcraftLogsStatus
 public sealed record WarcraftLogsRate(int LimitPerHour, double SpentThisHour, int ResetInSeconds);
 
 /// <param name="Data">The GraphQL answer's <c>data</c>, when Ok.</param>
-public sealed record WarcraftLogsAnswer(WarcraftLogsStatus Status, JsonElement? Data = null, TimeSpan? RetryAfter = null, string? Problem = null);
+/// <param name="Problem">The app's own words: what the log may say.</param>
+/// <param name="Said">
+/// The API's own words for a GraphQL error, with the client's id, secret and token taken out:
+/// shown under the button, never logged, so never in diagnostics (Codex on #111).
+/// </param>
+public sealed record WarcraftLogsAnswer(WarcraftLogsStatus Status, JsonElement? Data = null, TimeSpan? RetryAfter = null, string? Problem = null,
+    string? Said = null);
 
 public sealed record WarcraftLogsEncounter(int Id, string Name);
 
@@ -58,7 +64,7 @@ public sealed record WarcraftLogsZone(int Id, string Name, bool Frozen, string? 
 
 /// <summary>What "Test" found: the points left, and the zones the API lists.</summary>
 public sealed record WarcraftLogsTest(WarcraftLogsStatus Status, WarcraftLogsRate? Rate = null, IReadOnlyList<WarcraftLogsZone>? Zones = null,
-    TimeSpan? RetryAfter = null, string? Problem = null);
+    TimeSpan? RetryAfter = null, string? Problem = null, string? Said = null);
 
 /// <summary>
 /// The Warcraft Logs v2 API with the player's own client (#109). Forever is on
@@ -119,7 +125,7 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
     {
         Forget();
         var answer = await QueryAsync(client, TestQuery, current, ct);
-        if (answer.Status != WarcraftLogsStatus.Ok) return new WarcraftLogsTest(answer.Status, RetryAfter: answer.RetryAfter, Problem: answer.Problem);
+        if (answer.Status != WarcraftLogsStatus.Ok) return new WarcraftLogsTest(answer.Status, RetryAfter: answer.RetryAfter, Problem: answer.Problem, Said: answer.Said);
         var data = answer.Data!.Value;
         return new WarcraftLogsTest(WarcraftLogsStatus.Ok, Rate(data), Zones(data));
     }
@@ -142,7 +148,8 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
                 Content = new StringContent(JsonSerializer.Serialize(new { query }), Encoding.UTF8, "application/json"),
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            var (code, body, retry, problem) = await SendAsync(request, ct);
+            // Only a 401's body is read: the opt-in is told apart by what it says.
+            var (code, body, retry, problem) = await SendAsync(request, ct, errorBodyOn: 401);
             if (problem is not null) return new WarcraftLogsAnswer(WarcraftLogsStatus.Failed, Problem: problem);
             if (code == 401 && OptInAsked(body))
             {
@@ -157,7 +164,7 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
             if (code == 429) return new WarcraftLogsAnswer(WarcraftLogsStatus.Spent, RetryAfter: retry, Problem: "the hour's points are spent");
             if (code >= 500) return new WarcraftLogsAnswer(WarcraftLogsStatus.Busy, RetryAfter: retry, Problem: $"the API answered {code}");
             if (code != 200) return new WarcraftLogsAnswer(WarcraftLogsStatus.Failed, Problem: $"the API answered {code}");
-            return Parse(body!);
+            return Parse(body!, client.Id, client.Secret, token);
         }
     }
 
@@ -183,8 +190,9 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
     }
 
     // GraphQL answers 200 with "errors" for a query it will not run: that is a failure, said
-    // with the API's own first message (a schema change shows here, not as a parse error).
-    private static WarcraftLogsAnswer Parse(byte[] body)
+    // under the button with the API's own first message (a schema change shows here, not as a
+    // parse error), the client's own values taken out. The log gets only the app's words.
+    private static WarcraftLogsAnswer Parse(byte[] body, params string[] hidden)
     {
         try
         {
@@ -195,7 +203,8 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
             {
                 var first = errors[0].ValueKind == JsonValueKind.Object && errors[0].TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
                     ? m.GetString() : null;
-                return new WarcraftLogsAnswer(WarcraftLogsStatus.Failed, Problem: "the API said: " + Short(first ?? "an error, with no message"));
+                return new WarcraftLogsAnswer(WarcraftLogsStatus.Failed, Problem: "the API answered with an error",
+                    Said: Short(Hide(first ?? "an error, with no message", hidden)));
             }
             if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) throw new JsonException();
             return new WarcraftLogsAnswer(WarcraftLogsStatus.Ok, data.Clone());
@@ -206,7 +215,17 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
         }
     }
 
-    // One line, at most 200 characters: it goes to the window and the log.
+    // Before Short, so no part of a value is left by the cut.
+    private static string Hide(string text, string[] hidden)
+    {
+        foreach (var value in hidden)
+        {
+            if (value.Length > 0) text = text.Replace(value, "[hidden]", StringComparison.Ordinal);
+        }
+        return text;
+    }
+
+    // One line, at most 200 characters: it goes to the window.
     private static string Short(string text)
     {
         var line = string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
@@ -316,8 +335,9 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
     }
 
     // Each URL is one of the two constants: nothing else can be asked.
-    private Task<(int Code, byte[]? Body, TimeSpan? RetryAfter, string? Problem)> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-        ApiHttp.SendAsync(handler, version, request, MaxBytes, Timeout, ct, errorBodies: true);
+    private Task<(int Code, byte[]? Body, TimeSpan? RetryAfter, string? Problem)> SendAsync(HttpRequestMessage request, CancellationToken ct,
+        int? errorBodyOn = null) =>
+        ApiHttp.SendAsync(handler, version, request, MaxBytes, Timeout, ct, errorBodyOn);
 
     /// <summary>What "Test" says under its button: the points, then each of Forever's raids.</summary>
     public static string TestText(WarcraftLogsTest test)
@@ -339,7 +359,7 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
             case WarcraftLogsStatus.NotAsked:
                 return "The client changed meanwhile: test it again.";
             default:
-                return "Warcraft Logs could not be asked: " + test.Problem;
+                return "Warcraft Logs could not be asked: " + test.Problem + (test.Said is { } said ? ". It said: " + said : "");
         }
         if (test.Rate is { } r)
         {

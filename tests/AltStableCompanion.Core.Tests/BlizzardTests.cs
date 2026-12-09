@@ -619,6 +619,27 @@ public class ArmoryApiWorkerTests
     }
 
     [Fact]
+    public void A_remove_that_can_neither_delete_the_file_nor_save_the_settings_says_so()
+    {
+        using var t = new TempInstall();
+        var file = BlizzardClientStore.PathIn(ArmoryWorkerTests.Data(t));
+        var settings = Path.Combine(ArmoryWorkerTests.Data(t), "settings.json");
+        using var c = Started(t, new FakeCdn());
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        File.SetAttributes(settings, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Equal(PassText.ApiClientNotRemoved(BlizzardClientStore.FileName), c.RemoveBlizzardClient());
+            Assert.Equal(ApiClientState.NotDeleted, c.Current.BlizzardClient);
+        }
+        finally
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.SetAttributes(settings, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
     public async Task A_busy_answer_to_test_holds_the_api_and_the_cdn()
     {
         using var t = new TempInstall();

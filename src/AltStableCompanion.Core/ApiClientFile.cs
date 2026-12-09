@@ -56,9 +56,23 @@ internal static class ApiClientFile
         File.Move(tmp, path, overwrite: true);
     }
 
+    /// <summary>
+    /// Deletes the file; a file that is not there is no error. Throws when it cannot be deleted.
+    /// No <c>File.Exists</c> first: it says false for a file this user may not look at, which
+    /// would then be read as removed and taken back at the next start (Codex on #111; measured
+    /// 2026-12-09: a directory denying List has Exists false and Delete still working, or throwing
+    /// when Delete is denied too).
+    /// </summary>
     public static void Remove(string path)
     {
-        if (File.Exists(path)) File.Delete(path);
+        try
+        {
+            File.Delete(path);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // No data folder: no file either.
+        }
     }
 
     private sealed record Saved(string Id, string Secret);

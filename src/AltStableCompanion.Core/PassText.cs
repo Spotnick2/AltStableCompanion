@@ -171,6 +171,11 @@ public static class PassText
         _ => "No client.",
     };
 
+    /// <summary>A Remove that could neither delete the client's file nor save the settings saying it is removed.</summary>
+    public static string ApiClientNotRemoved(string fileName) =>
+        $"The client is not used now, but neither its file ({fileName}, in the app's data folder) could be deleted nor the settings saved, "
+        + "so the app may use it again at its next start. Delete the file yourself.";
+
     /// <summary>Where the client stands, under its buttons.</summary>
     public static string BlizzardState(ApiClientState state) => state switch
     {
