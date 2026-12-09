@@ -42,7 +42,7 @@ public sealed record Settings
     /// Enhanced portraits (docs/PORTRAIT-CONTRACT.md, section 3): off unless the player turned
     /// it on, because it sends a picture to a service. The minimum level is the armory's rule:
     /// a level-one alt is not worth a generation. The style is one of <see cref="EnhanceStyles"/>.
-    /// Model, effort and timeout are in the file only: tuning, not a choice the window offers.
+    /// Effort and timeout are tuned in the file.
     /// </summary>
     public bool Enhance { get; init; }
 
@@ -67,8 +67,10 @@ public sealed record Settings
     public string EnhanceModel
     {
         get;
-        init => field = string.IsNullOrWhiteSpace(value) ? DefaultEnhanceModel : value.Trim();
+        init => field = NormalizeEnhanceModel(value);
     } = DefaultEnhanceModel;
+
+    public static string NormalizeEnhanceModel(string? value) => string.IsNullOrWhiteSpace(value) ? DefaultEnhanceModel : value.Trim();
 
     public string EnhanceEffort
     {

@@ -45,6 +45,11 @@ public class CodexImageGenTests
             switch ($behaviour) {
                 'one'       { $p = Put 'a.png' $png; Set-Content -LiteralPath $verdict -Value "done`nARTIFACT_PATH: $p" }
                 'zero'      { Set-Content -LiteralPath $verdict -Value "nothing`nARTIFACT_PATH: C:\nowhere\x.png" }
+                'echoonly'  { [Console]::Error.WriteLine('the image generation tool is unavailable'); Set-Content -LiteralPath $verdict -Value 'no picture' }
+                'notool'    { Set-Content -LiteralPath $verdict -Value "I couldn’t generate the image: the built-in image generation tool isn’t available in this session.`n`nNo image was created." }
+                'longtool'  { Set-Content -LiteralPath $verdict -Value ("The image generation tool is not available. " + ('y' * 400)) }
+                'refusal'   { Set-Content -LiteralPath $verdict -Value "I can't make this one.`n  Sorry." }
+                'silent'    { }
                 'two'       { $p = Put 'a.png' $png; $q = Put 'b.png' $png; Set-Content -LiteralPath $verdict -Value "ARTIFACT_PATH: $p" }
                 'wrongpath' { $p = Put 'a.png' $png; Set-Content -LiteralPath $verdict -Value "ARTIFACT_PATH: $($p + '.other.png')" }
                 'noreport'  { $p = Put 'a.png' $png; Set-Content -LiteralPath $verdict -Value "done, no path" }
@@ -52,6 +57,13 @@ public class CodexImageGenTests
                 'huge'      { $big = New-Object byte[] (33 * 1024 * 1024); [Array]::Copy($png, $big, 8); $p = Put 'a.png' $big; Set-Content -LiteralPath $verdict -Value "ARTIFACT_PATH: $p" }
                 'hang'      { Start-Sleep -Seconds 60 }
                 'fail'      { [Console]::Error.WriteLine('no auth'); exit 3 }
+                'model'     {
+                    [Console]::Error.WriteLine('ERROR: earlier error')
+                    [Console]::Error.WriteLine("  ERROR: The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account.  ")
+                    [Console]::Error.WriteLine('x' * 17000)
+                    exit 1
+                }
+                'stdout'    { [Console]::Out.WriteLine('  ERROR: Rate limited.  '); [Console]::Error.WriteLine('warning: retry later'); exit 1 }
             }
             """);
         File.WriteAllText(Path.Combine(dir, "codex.cmd"), $"@echo off\r\n\"{Pwsh}\" -NoProfile -ExecutionPolicy Bypass -File \"{script}\" -- %*\r\n");
@@ -96,7 +108,12 @@ public class CodexImageGenTests
     }
 
     [Theory]
-    [InlineData("zero", "no new picture")]
+    [InlineData("zero", "no new picture appeared")]                     // the answer reports a path: attribution, not an answer
+    [InlineData("silent", "no new picture appeared")]                   // no answer at all
+    [InlineData("echoonly", "Codex made no picture: no picture")]       // stderr's words are not the answer
+    [InlineData("refusal", "Codex made no picture: I can't make this one. Sorry.")]
+    [InlineData("notool", "Codex made no picture: I couldn’t generate the image: the built-in image generation tool isn’t available in this session. No image was created. The ChatGPT Free plan does not include Codex image generation.", true)]
+    [InlineData("longtool", "Codex made no picture: The image generation tool is not available. yyy", true)]
     [InlineData("two", "2 new pictures")]
     [InlineData("wrongpath", "not the one that appeared")]
     [InlineData("noreport", "names no picture")]
@@ -104,7 +121,9 @@ public class CodexImageGenTests
     [InlineData("huge", "the most this app reads is 32 MB")]
     [InlineData("fail", "exited with 3")]
     [InlineData("earlyexit", "exited with 3")]
-    public async Task Anything_but_exactly_the_reported_picture_fails_without_guessing(string behaviour, string reason)
+    [InlineData("model", "ERROR: The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account. Update the Codex CLI, or enter a model from its /model menu in Settings.", true)]
+    [InlineData("stdout", "ERROR: Rate limited.")]
+    public async Task Anything_but_exactly_the_reported_picture_fails_without_guessing(string behaviour, string reason, bool account = false)
     {
         using var t = new TempInstall();
         var (exe, home, control, _) = Shim(t);
@@ -120,6 +139,12 @@ public class CodexImageGenTests
         Assert.Contains(reason, result.Failure);
         if (behaviour == "fail") Assert.Contains("no auth", result.Detail);
         if (behaviour == "earlyexit") Assert.Contains("left early", result.Detail);
+        if (behaviour is "model" or "stdout" or "notool" or "refusal" or "echoonly") Assert.Equal(reason, result.Failure);
+        // Only the account's failures say so: they turn enhancement off.
+        Assert.Equal(account, result.Account);
+        // A reason goes into a balloon, which Windows cuts at 255 characters, hint included.
+        Assert.InRange(result.Failure!.Length, 1, 255);
+        if (behaviour == "longtool") Assert.EndsWith("… " + CodexImageGen.FreePlanHint, result.Failure);
     }
 
     [Fact]
@@ -143,6 +168,7 @@ public class CodexImageGenTests
     {
         var job = new CodexJob("p", "r.png", "gpt-6-astra", "low", TimeSpan.FromSeconds(1));
         Assert.Throws<ArgumentException>(() => CodexImageGen.Arguments(job with { Model = "bad model" }, "d", "v"));
+        Assert.Throws<ArgumentException>(() => CodexImageGen.Arguments(job with { Model = "--help" }, "d", "v"));
         Assert.Throws<ArgumentException>(() => CodexImageGen.Arguments(job with { Effort = "low&del" }, "d", "v"));
         Assert.Equal(["exec", "--ignore-user-config"], CodexImageGen.Arguments(job, "d", "v").Take(2));
         // cmd.exe's line: raw, under /s, no word on it - each one comes from the child's environment.
@@ -218,23 +244,27 @@ public class EnhanceWorkerTests
         public int Calls;
         public byte[]? Png = GoodPng();
         public string? Failure;
+        public bool Account;                           // the failure is the account's (#102)
         public TaskCompletionSource<bool>? Hold;
         public bool FinishAnyway;                      // a cancellation arrives too late: the picture comes back
         public string? Status = "Logged in using ChatGPT";
         public readonly List<string> Prompts = [];
+        public string? Model;
 
         public EnhanceHooks Hooks => new(async (job, dir, ct) =>
         {
+            var hold = Hold;
+            Model = job.Model;
             Interlocked.Increment(ref Calls);
             Prompts.Add(job.Prompt);
             Assert.True(File.Exists(job.ReferencePng));
-            if (Hold is { } hold)
+            if (hold is not null)
             {
                 using var reg = ct.Register(() => hold.TrySetCanceled());
                 try { await hold.Task; }
                 catch (OperationCanceledException) { if (!FinishAnyway) return new CodexResult(null, "cancelled", ""); }
             }
-            return Failure is { } f ? new CodexResult(null, f, "") : new CodexResult(Png, null, "");
+            return Failure is { } f ? new CodexResult(null, f, "") { Account = Account } : new CodexResult(Png, null, "");
         }, async _ =>
         {
             if (ProbeHold is { } probe) await probe.Task;
@@ -266,6 +296,37 @@ public class EnhanceWorkerTests
     }
 
     private static void Settle(int ms = 1200) => Thread.Sleep(ms);
+
+    [Fact]
+    public void Changing_the_model_cancels_the_old_job_and_keeps_finished_pictures_until_a_remake_is_requested()
+    {
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var first = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new Fake { Hold = first };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.Calls) == 1, "the default model launched");
+        Assert.Equal(Settings.DefaultEnhanceModel, fake.Model);
+
+        const string model = "gpt-6-luna";
+        fake.Hold = null;
+        c.SetEnhance(true, 10, EnhanceStyles.WowLike, "  " + model + "  ");
+        Until(() => first.Task.IsCanceled, "the old model was cancelled");
+        Assert.Equal(model, c.Current.EnhanceModel);
+        Assert.Equal(model, Settings.Load(Data(t)).EnhanceModel);
+        var folder = new CutoutFolder(t.Install.CutoutAddonDir);
+        Until(() => folder.Inventory(PortraitJudge.Unknown).SingleOrDefault()?.Enhanced is not null, "the custom model wrote a picture");
+        Assert.Equal(model, fake.Model);
+        var attempts = AttemptHistory.Load(folder.EnhancedDir, Guid1).Attempts;
+        Assert.Equal([Attempt.Cancelled, Attempt.Written], attempts.Select(a => a.Outcome));
+        Assert.Equal([Settings.DefaultEnhanceModel, model], attempts.Select(a => a.Model));
+
+        c.SetEnhance(true, 10, EnhanceStyles.WowLike, " ");
+        Until(() => c.Current.Shell.EnhanceHeld is { Count: 1 }, "the finished picture is offered for a remake");
+        Assert.Equal(Settings.DefaultEnhanceModel, Settings.Load(Data(t)).EnhanceModel);
+        Assert.Equal(2, fake.Calls);
+    }
 
     [Fact]
     public void Off_by_default_nothing_is_sent_even_with_everything_in_place()
@@ -975,6 +1036,43 @@ public class EnhanceWorkerTests
         c2.ConvertNow();
         Settle(2000);
         Assert.Equal(1, failing.Calls);
+    }
+
+    [Fact]
+    public void A_failure_that_is_the_accounts_turns_enhancement_off_and_turning_it_back_on_tries_again()
+    {
+        // #102: on ChatGPT Free every character fails the same way. The first one turns it off;
+        // the second is not spent on; and the failure does not use the signature up.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        Roster(t, "1#2", "Zoruka", Guid2, T0.AddMinutes(1));
+        CapableRoster(t);
+        var fake = new Fake { Failure = "Codex made no picture: no image tool. " + CodexImageGen.FreePlanHint, Account = true };
+        var folder = new CutoutFolder(t.Install.CutoutAddonDir);
+        using var c = Started(t, fake);
+        Until(() => !c.Current.Enhance && c.Current.Shell.LastEnhanceResult is { TurnedOff: true }, "turned off by the account's failure");
+        Settle(2000);
+        Assert.Equal(1, fake.Calls);
+        Assert.False(Settings.Load(Data(t)).Enhance);
+        var failed = new[] { Guid1, Guid2 }.Select(g => AttemptHistory.Load(folder.EnhancedDir, g)).Single(h => h.Last is not null).Last!;
+        Assert.Equal("failed: " + fake.Failure, failed.Outcome);
+        Assert.True(failed.Account);
+        Assert.EndsWith(PassText.EnhanceTurnedOff, PassText.EnhanceStatus(c.Current.Shell, DateTime.Now));
+
+        // Fixed (a plan with images): back on, and both are made - the failed one included.
+        fake.Failure = null;
+        fake.Account = false;
+        c.SetEnhance(true, 10, EnhanceStyles.WowLike);
+        Until(() => fake.Calls == 3 && c.Current.Shell.Enhancing is null, "both made");
+        foreach (var g in new[] { Guid1, Guid2 })
+            Assert.Equal(Attempt.Written, AttemptHistory.Load(folder.EnhancedDir, g).Last!.Outcome);
+
+        // A failure that is the picture's still turns nothing off.
+        Roster(t, "1#3", "Mortivar", Guid3, T0.AddMinutes(2));
+        fake.Failure = "Codex made no picture: I can't draw this one.";
+        Until(() => fake.Calls == 4 && c.Current.Shell.LastEnhanceResult is { Name: "Mortivar" }, "the third fails");
+        Assert.True(c.Current.Enhance);
+        Assert.False(c.Current.Shell.LastEnhanceResult!.TurnedOff);
     }
 
     [Fact]

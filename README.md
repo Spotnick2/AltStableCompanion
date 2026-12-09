@@ -142,6 +142,15 @@ app runs that command line and nothing else. The pictures come from the CLI's bu
 image tool, on the ChatGPT account it is signed in to, and the app has no say over that
 tool's quality. No OpenAI API key is used, needed or read.
 
+**Which account.** The ChatGPT Free plan does not include image generation
+([Codex pricing](https://learn.chatgpt.com/docs/pricing#how-does-image-generation-count-toward-usage-limits)).
+If Codex refuses the model for your account, update the CLI
+(`npm install -g @openai/codex@latest`), or type a model from Codex's `/model` menu under
+**Codex model** in Settings and press **Apply model**. An empty field is the default. When
+Codex says the model or its image tool is not available to your account, every character
+would fail the same way, so the app turns enhancement off and says why. Once that is fixed,
+turn it back on: the characters that failed that way are tried again.
+
 **What it spends.** With it on, the app asks Codex for a picture of each character of the
 chosen level or more that has a portrait and is not hidden. When you first turn it on, that
 includes **all of your existing portraits**: ticking the box first says how many pictures it
@@ -158,7 +167,9 @@ was captured again.
   change the wording), the pictures already made stay. The Settings page says how many
   could be remade and offers to make them again. A settings change is never a decision to
   spend.
-- A picture that was refused or failed is not tried again for the same combination.
+- A picture that was refused or failed is not tried again for the same combination (another
+  style or model is another combination). A failure that was your account's is the
+  exception, above.
 - An attempt that was cancelled (the box unticked, the app quit) is tried once more.
 
 **Turning it off** stops new attempts and cancels the one running. Pictures already made

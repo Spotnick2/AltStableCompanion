@@ -34,13 +34,20 @@ public sealed record Attempt
 
     /// <summary>The player asked for this one (the Settings "remake" offer): it went past the armory hold. Missing is false.</summary>
     public bool? Confirmed { get; init; }
+
+    /// <summary>
+    /// A failure that was the account's, not the picture's (#102): Codex refused the model, or
+    /// had no image tool. It does not use the signature up. Missing is false.
+    /// </summary>
+    public bool? Account { get; init; }
 }
 
 /// <summary>
 /// Every attempt ever made for one character, in <c>Cutouts\Enhanced\&lt;guid&gt;.attempts.json</c>.
 /// It is the promise that Codex is launched at most once per signature, so it is written
 /// BEFORE the launch and kept for good: a signature with any record - whatever came of it -
-/// is not launched again. A history that cannot be read, or a record that cannot be
+/// is not launched again, except after a cancel or a failure that was the account's
+/// (<see cref="MayLaunch"/>). A history that cannot be read, or a record that cannot be
 /// written, refuses the launch (<see cref="AttemptHistoryException"/>): not knowing is not
 /// permission.
 /// </summary>
@@ -91,10 +98,12 @@ public sealed class AttemptHistory
     /// Whether the signature may be launched: never attempted, or attempted once and cancelled
     /// - a cancel is the player's doing or a quit, not the picture's fault, and is worth one
     /// more try. Anything else (written, refused, failed, unknown, cancelled twice) is final.
+    /// A failure that was the account's (<see cref="Attempt.Account"/>) does not count: it
+    /// turned enhancement off, and the player turning it back on is the permission to retry.
     /// </summary>
     public bool MayLaunch(string signature)
     {
-        var mine = _attempts.Where(a => a.Signature == signature).ToList();
+        var mine = _attempts.Where(a => a.Signature == signature && a.Account != true).ToList();
         return mine.Count == 0 || (mine.Count == 1 && mine[0].Ended is not null && mine[0].Outcome.StartsWith(Attempt.Cancelled, StringComparison.Ordinal));
     }
 
@@ -165,12 +174,12 @@ public sealed class AttemptHistory
     }
 
     /// <summary>Record how the launch ended - or, ended again: a write that failed after the record said written.</summary>
-    public void End(string signature, string outcome, DateTime when, string? outputHash = null)
+    public void End(string signature, string outcome, DateTime when, string? outputHash = null, bool account = false)
     {
         // The last one: a signature cancelled once is begun a second time.
         var i = _attempts.FindLastIndex(a => a.Signature == signature);
         if (i < 0) throw new AttemptHistoryException($"{signature} was never begun");
-        _attempts[i] = _attempts[i] with { Outcome = outcome, Ended = when, OutputHash = outputHash };
+        _attempts[i] = _attempts[i] with { Outcome = outcome, Ended = when, OutputHash = outputHash, Account = account ? true : null };
         Save();
     }
 

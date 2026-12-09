@@ -338,7 +338,7 @@
                 </WrapPanel>
               </StackPanel>
             </Border>
-            <TextBlock Margin="28,-6,0,0" Text="{Binding EnhanceStatus}" IsVisible="{Binding HasEnhanceStatus}" />
+            <TextBlock Margin="28,-6,0,0" Text="{Binding EnhanceStatus}" TextWrapping="Wrap" IsVisible="{Binding HasEnhanceStatus}" />
             <!-- A settings change never spends on its own: the pictures it would remake are held, and offered. -->
             <StackPanel Margin="28,0,0,0" Spacing="6" IsVisible="{Binding HasEnhanceHeld}">
               <TextBlock Classes="warn" Text="{Binding EnhanceHeld}" TextWrapping="Wrap" />
@@ -356,6 +356,16 @@
               <RadioButton GroupName="style" Content="WoW style" IsChecked="{Binding IsWowLike}" IsEnabled="{Binding EnhanceUsable}" />
               <RadioButton GroupName="style" Content="Realistic" IsChecked="{Binding IsRealistic}" IsEnabled="{Binding EnhanceUsable}" />
               <RadioButton GroupName="style" Content="Cartoon" IsChecked="{Binding IsCartoonish}" IsEnabled="{Binding EnhanceUsable}" />
+            </StackPanel>
+            <StackPanel Margin="28,0,0,0" Spacing="4">
+              <WrapPanel>
+                <TextBlock Text="Codex model" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Text="{Binding EnhanceModelInput}" PlaceholderText="Default model" Width="160" Margin="0,0,8,0"
+                         AutomationProperties.Name="Codex model" />
+                <Button Content="Apply model" Command="{Binding ApplyEnhanceModel}" VerticalAlignment="Center"
+                        ToolTip.Tip="If enhancement is on, this can start new attempts for portraits that still need an enhanced picture." />
+              </WrapPanel>
+              <TextBlock Classes="dim" TextWrapping="Wrap" Text="Use a model ID from /model in Codex. Clear the field and apply to restore the default." />
             </StackPanel>
             <!-- Last: the options come before the long text, so they are seen without scrolling. -->
             <TextBlock Classes="dim" Margin="28,0,0,0" Text="{Binding EnhanceExplanation}" />

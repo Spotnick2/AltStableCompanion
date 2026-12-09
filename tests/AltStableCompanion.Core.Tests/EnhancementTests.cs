@@ -601,6 +601,20 @@ public class AttemptHistoryTests
         Assert.Equal([Attempt.Cancelled, Attempt.Cancelled + ": the app is stopping"], third.Attempts.Where(a => a.Signature == "sig3").Select(a => a.Outcome));
         Assert.False(third.MayLaunch("sig3"));
         Assert.Throws<AttemptHistoryException>(() => third.Begin(new Attempt { Signature = "sig3", Started = T0 }));
+
+        // #102: a failure that was the account's is not the picture's, as often as it happens;
+        // it is kept, and said so on disk. A failure of the picture's own after it is final.
+        third.Begin(new Attempt { Signature = "sig4", Started = T0.AddMinutes(10) });
+        third.End("sig4", Attempt.Failed + ": no image tool", T0.AddMinutes(11), account: true);
+        third.Begin(new Attempt { Signature = "sig4", Started = T0.AddMinutes(12) });
+        third.End("sig4", Attempt.Failed + ": no image tool", T0.AddMinutes(13), account: true);
+        var fourth = AttemptHistory.Load(dir, "Player-1-AAAA");
+        Assert.Equal([true, true], fourth.Attempts.Where(a => a.Signature == "sig4").Select(a => a.Account));
+        Assert.Null(fourth.Attempts.Single(a => a.Signature == "sig1").Account);
+        Assert.True(fourth.MayLaunch("sig4"));
+        fourth.Begin(new Attempt { Signature = "sig4", Started = T0.AddMinutes(14) });
+        fourth.End("sig4", Attempt.Failed + ": codex exited with 1", T0.AddMinutes(15));
+        Assert.False(fourth.MayLaunch("sig4"));
     }
 
     [Fact]

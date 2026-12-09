@@ -138,14 +138,14 @@ public sealed partial class Controller
                     var job = PrepareEnhancement();
                     if (job is null) break;
                     CancellationTokenSource cts;
-                    // The launch, and the last look before it: the setting, the style and the
-                    // install may have changed while the job was prepared.
+                    // The settings or the install may have changed while the job was prepared.
                     string? abandon;
                     lock (_gate)
                     {
                         abandon = _stopping ? "the app is stopping"
                             : !_settings.Enhance ? "turned off before the launch"
                             : _settings.EnhanceStyle != job.Style ? "the style changed before the launch"
+                            : _settings.EnhanceModel != job.Codex.Model ? "the model changed before the launch"
                             : job.Generation != _generation ? "the game changed before the launch"
                             : null;
                         cts = abandon is null ? _jobCts = new CancellationTokenSource() : new CancellationTokenSource();
@@ -546,7 +546,7 @@ public sealed partial class Controller
                 _committedPress = 0;
                 if (_settings.Enhance)
                 {
-                    cancel = ChangeEnhance(false, _settings.EnhanceMinLevel, _settings.EnhanceStyle);
+                    cancel = ChangeEnhance(_settings with { Enhance = false });
                     changed = true;
                 }
             }
@@ -582,7 +582,7 @@ public sealed partial class Controller
             lock (_gate)
             {
                 if (press != _enhancePress) return now;
-                cancel = ChangeEnhance(true, minLevel, style);
+                cancel = ChangeEnhance(_settings with { Enhance = true, EnhanceMinLevel = minLevel, EnhanceStyle = style });
                 _committedPress = press;
             }
             AfterEnhanceChange(cancel);
@@ -662,9 +662,9 @@ public sealed partial class Controller
     }
 
     // How it ended, for the status line, the tooltip and the balloon.
-    private void Ended(EnhanceJob job, string outcome)
+    private void Ended(EnhanceJob job, string outcome, bool turnedOff = false)
     {
-        var result = new EnhanceResult(_clock(), job.Name, outcome);
+        var result = new EnhanceResult(_clock(), job.Name, outcome) { TurnedOff = turnedOff };
         lock (_gate)
         {
             // The activity ends with the job, not with the next look for one.
@@ -743,7 +743,7 @@ public sealed partial class Controller
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { now = ""; }
                 if (now != job.SourceHash) outcome = Attempt.Failed + ": the portrait changed while the picture was made";
             }
-            Record(folder, job, outcome, outputHash);
+            Record(folder, job, outcome, outputHash, account: !result.Ok && result.Account);
             if (outcome == Attempt.Written)
             {
                 try
@@ -767,7 +767,26 @@ public sealed partial class Controller
         }
         if (outcome == Attempt.Written) KeepOriginal(job, result.Png!);
         TryDeleteDir(job.Dir);
-        Ended(job, outcome);
+        Ended(job, outcome, turnedOff: !result.Ok && result.Account && TurnOffForAccount());
+    }
+
+    /// <summary>
+    /// A failure that is the account's (#102: the model refused, no image tool on ChatGPT Free)
+    /// would repeat for every character left, each one a Codex turn spent: enhancement is
+    /// turned off, and says why. The attempt did not use its signature up, so turning it back
+    /// on - through the usual count - tries those characters again. False when it was off already.
+    /// </summary>
+    private bool TurnOffForAccount()
+    {
+        CancellationTokenSource? cancel;
+        lock (_gate)
+        {
+            if (!_settings.Enhance) return false;
+            cancel = ChangeEnhance(_settings with { Enhance = false });
+        }
+        _log?.Write("enhance: turned off - the failure is the account's, and every character would fail the same way");
+        AfterEnhanceChange(cancel);
+        return true;
     }
 
     /// <summary>
@@ -854,12 +873,12 @@ public sealed partial class Controller
         }
     }
 
-    private void Record(CutoutFolder folder, EnhanceJob job, string outcome, string? outputHash)
+    private void Record(CutoutFolder folder, EnhanceJob job, string outcome, string? outputHash, bool account = false)
     {
         try
         {
             var history = AttemptHistory.Load(folder.EnhancedDir, job.Guid);
-            history.End(job.Signature, outcome, _clock(), outputHash);
+            history.End(job.Signature, outcome, _clock(), outputHash, account);
             // A permission is used up once the history refuses the signature (made, refused,
             // failed, or cancelled twice); a cancel the history would try once more keeps it.
             if (!history.MayLaunch(job.Signature))
@@ -956,41 +975,38 @@ public sealed partial class Controller
     }
 
     /// <summary>
-    /// The enhancement settings, from the window. Turning it off, or changing the style,
-    /// cancels the picture in flight. The setting changes under the gate BEFORE the
-    /// cancellation, so a job prepared in the meantime finds it off at its launch.
+    /// The enhancement settings, from the window. Turning it off or changing the style or
+    /// model cancels the picture in flight. A null model keeps the current choice.
     /// </summary>
-    public void SetEnhance(bool on, int minLevel, string style)
+    public void SetEnhance(bool on, int minLevel, string style, string? model = null)
     {
         CancellationTokenSource? cancel;
         lock (_gate)
         {
-            if (!Differs(on, minLevel, style)) return;
-            cancel = ChangeEnhance(on, minLevel, style);
+            var after = _settings with { Enhance = on, EnhanceMinLevel = minLevel, EnhanceStyle = style, EnhanceModel = model ?? _settings.EnhanceModel };
+            if (model is not null && !CodexImageGen.IsModelName(after.EnhanceModel))
+                throw new ArgumentException("Invalid Codex model name.", nameof(model));
+            if (_settings == after) return;
+            cancel = ChangeEnhance(after);
         }
         AfterEnhanceChange(cancel);
     }
 
-    // Under _gate.
-    private bool Differs(bool on, int minLevel, string style)
-    {
-        var after = new Settings { Enhance = on, EnhanceMinLevel = minLevel, EnhanceStyle = style };
-        return (_settings.Enhance, _settings.EnhanceMinLevel, _settings.EnhanceStyle) != (after.Enhance, after.EnhanceMinLevel, after.EnhanceStyle);
-    }
-
     // Under _gate: the change itself, and the picture in flight to cancel, if any.
-    private CancellationTokenSource? ChangeEnhance(bool on, int minLevel, string style)
+    private CancellationTokenSource? ChangeEnhance(Settings after)
     {
-        if (!Differs(on, minLevel, style)) return null;
+        if (_settings == after) return null;
         CancellationTokenSource? cancel = null;
-        var before = _settings.EnhanceStyle;
-        var after = new Settings { Enhance = on, EnhanceMinLevel = minLevel, EnhanceStyle = style };
-        _settings = _settings with { Enhance = after.Enhance, EnhanceMinLevel = after.EnhanceMinLevel, EnhanceStyle = after.EnhanceStyle };
+        if (!after.Enhance || _settings.EnhanceStyle != after.EnhanceStyle || _settings.EnhanceModel != after.EnhanceModel)
+        {
+            cancel = _jobCts;
+            _jobCts = null;
+        }
+        _settings = after;
         Write();
-        if (!on || before != after.EnhanceStyle) { cancel = _jobCts; _jobCts = null; }
-        _reprobeCodex = on;
+        _reprobeCodex = after.Enhance;
         _batch = null;
-        _current = _current with { Enhance = after.Enhance, EnhanceMinLevel = after.EnhanceMinLevel, EnhanceStyle = after.EnhanceStyle };
+        _current = _current with { Enhance = after.Enhance, EnhanceMinLevel = after.EnhanceMinLevel, EnhanceStyle = after.EnhanceStyle, EnhanceModel = after.EnhanceModel };
         return cancel;
     }
 
