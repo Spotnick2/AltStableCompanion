@@ -6,6 +6,13 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Enhanced portraits, Codex model:** the field in Settings is a list of the models Codex
+  offers your account, the ones its `/model` menu shows (#105). You can still type a name; a
+  model that isn't on the list gets a warning, since Codex may refuse it. The list is read
+  while enhancing, or when you open it, because Codex may ask OpenAI for it.
+
 ## [1.5.0]
 
 Enhanced portraits say why they failed, and stop when the reason is your ChatGPT account.

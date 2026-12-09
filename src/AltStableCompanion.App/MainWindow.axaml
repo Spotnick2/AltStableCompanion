@@ -360,12 +360,16 @@
             <StackPanel Margin="28,0,0,0" Spacing="4">
               <WrapPanel>
                 <TextBlock Text="Codex model" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox Text="{Binding EnhanceModelInput}" PlaceholderText="Default model" Width="160" Margin="0,0,8,0"
-                         AutomationProperties.Name="Codex model" />
+                <!-- #105: the account's own models (codex debug models), read when the list opens or
+                     while enhancing; still typed in, for a model the list does not have. -->
+                <ComboBox IsEditable="True" Text="{Binding EnhanceModelInput, Mode=TwoWay}" ItemsSource="{Binding CodexModels}"
+                          IsDropDownOpen="{Binding ModelListOpen, Mode=TwoWay}" PlaceholderText="Default model" Width="180" Margin="0,0,8,0"
+                          AutomationProperties.Name="Codex model" />
                 <Button Content="Apply model" Command="{Binding ApplyEnhanceModel}" VerticalAlignment="Center"
                         ToolTip.Tip="If enhancement is on, this can start new attempts for portraits that still need an enhanced picture." />
               </WrapPanel>
-              <TextBlock Classes="dim" TextWrapping="Wrap" Text="Use a model ID from /model in Codex. Clear the field and apply to restore the default." />
+              <TextBlock Classes="warn" TextWrapping="Wrap" Text="{Binding EnhanceModelWarning}" IsVisible="{Binding HasEnhanceModelWarning}" />
+              <TextBlock Classes="dim" TextWrapping="Wrap" Text="Pick one of the models Codex offers your account, or type one from its /model menu. Clear the field and apply to restore the default." />
             </StackPanel>
             <!-- Last: the options come before the long text, so they are seen without scrolling. -->
             <TextBlock Classes="dim" Margin="28,0,0,0" Text="{Binding EnhanceExplanation}" />

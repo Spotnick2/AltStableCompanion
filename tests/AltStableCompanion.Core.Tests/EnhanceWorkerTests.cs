@@ -23,6 +23,18 @@ public class CodexImageGenTests
             $Args = @($args)
             $here = Split-Path -Parent $MyInvocation.MyCommand.Path
             $behaviour = (Get-Content -LiteralPath (Join-Path $here 'behaviour.txt') -Raw).Trim()
+            if ($Args -contains 'debug') {
+                Add-Content -LiteralPath (Join-Path $here 'seen.txt') -Value ($Args -join ' ')
+                $bundled = $Args -contains '--bundled'
+                if ($behaviour -eq 'fail') { Write-Output '{"models":[{"slug":"x-1","visibility":"list"}]}'; exit 3 }   # a list, but a failed run
+                if ($behaviour -eq 'garbage') { Write-Output 'not json'; exit 0 }
+                if ($bundled -and $behaviour -eq 'nobundled') { exit 2 }
+                if ($bundled -or $behaviour -eq 'fallback') { Write-Output '{"models":[{"slug":"gpt-6.2-astra","visibility":"list"},{"slug":"gpt-5.5","visibility":"list"}]}'; exit 0 }
+                Write-Output ('{"models":[{"slug":"gpt-6.2-astra","visibility":"list","input_modalities":["text","image"],"base_instructions":"' + ('x' * 300000) + '"},' +
+                    '{"slug":"gpt-reserve","visibility":"hide","input_modalities":["text","image"]},{"slug":"gpt-text","visibility":"list","input_modalities":["text"]},' +
+                    '{"slug":"gpt-6-luna","visibility":"list","input_modalities":["text","image"]}]}')
+                exit 0
+            }
             if ($Args -contains 'login') { if ($behaviour -eq 'fail') { exit 3 }; Write-Output 'Logged in using ChatGPT'; exit 0 }
             if ($behaviour -eq 'earlyexit') { [Console]::Error.WriteLine('left early'); exit 3 }
             [Console]::InputEncoding = [Text.Encoding]::UTF8
@@ -105,6 +117,58 @@ public class CodexImageGenTests
         Assert.Null(await CodexImageGen.LoginStatusAsync(exe, CancellationToken.None));
         // Codex's own folder is left as it was found, picture included.
         Assert.Single(Directory.GetFiles(Path.Combine(home, "generated_images"), "*.png", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task The_accounts_models_come_from_codex_debug_models_and_a_failure_is_no_list()
+    {
+        // #105: the account's own catalog, then the bundled one, local, to tell them apart; a
+        // big answer (the real one is 830 KB) drained whole; the hidden and text-only left out.
+        using var t = new TempInstall();
+        var (exe, _, control, seen) = Shim(t);
+        File.WriteAllText(control, "one");
+        var list = await CodexImageGen.ListModelsAsync(exe, CancellationToken.None);
+        Assert.Equal(["gpt-6.2-astra", "gpt-6-luna"], list!.Models);
+        Assert.True(list.Account);
+        Assert.Equal(["-- debug models", "-- debug models --bundled"], File.ReadAllLines(seen));   // the shim's "--", then these
+        // The refresh failed and Codex answered with its bundled fallback: suggestions, not the account's.
+        File.WriteAllText(control, "fallback");
+        var fallback = await CodexImageGen.ListModelsAsync(exe, CancellationToken.None);
+        Assert.Equal(["gpt-6.2-astra", "gpt-5.5"], fallback!.Models);
+        Assert.False(fallback.Account);
+        // A CLI that cannot print the bundled one proves nothing either.
+        File.WriteAllText(control, "nobundled");
+        list = await CodexImageGen.ListModelsAsync(exe, CancellationToken.None);
+        Assert.Equal(["gpt-6.2-astra", "gpt-6-luna"], list!.Models);
+        Assert.False(list.Account);
+        File.WriteAllText(control, "fail");
+        Assert.Null(await CodexImageGen.ListModelsAsync(exe, CancellationToken.None));
+        File.WriteAllText(control, "garbage");
+        Assert.Null(await CodexImageGen.ListModelsAsync(exe, CancellationToken.None));
+    }
+
+    [Fact]
+    public void Only_the_models_the_model_menu_shows_that_take_a_picture_are_offered()
+    {
+        Assert.Equal(["a-1", "c-3", "d-4"], CodexImageGen.ParseModels("""
+            {"models": [
+              {"slug": "a-1", "visibility": "list", "input_modalities": ["text", "image"]},
+              {"slug": "b-2", "visibility": "hide", "input_modalities": ["text", "image"]},
+              {"slug": "c-3", "visibility": "list"},
+              {"slug": "d-4", "visibility": "list", "input_modalities": ["image"]},
+              {"slug": "e-5", "visibility": "list", "input_modalities": ["text"]},
+              {"slug": "--help", "visibility": "list"},
+              {"slug": "a-1", "visibility": "list"},
+              {"visibility": "list"},
+              {"slug": 7, "visibility": "list"},
+              "not a model"
+            ]}
+            """));
+        Assert.Equal([], CodexImageGen.ParseModels("""{"models": []}"""));
+        Assert.Null(CodexImageGen.ParseModels("""{"other": []}"""));
+        Assert.Null(CodexImageGen.ParseModels("""[]"""));
+        Assert.Null(CodexImageGen.ParseModels("not json"));
+        Assert.Null(CodexImageGen.ParseModels(""));
     }
 
     [Theory]
@@ -246,6 +310,11 @@ public class EnhanceWorkerTests
         public string? Failure;
         public bool Account;                           // the failure is the account's (#102)
         public string? FailOnlyFor;                    // the failure is this model's only; others make a picture
+        public CodexModelList? Models = new(["gpt-6.2-astra", "gpt-6-luna"], true);
+        public int ModelCalls;
+        public TaskCompletionSource<bool>? ModelsHold;  // the model list's Codex call hangs until cancelled
+        public volatile bool ModelsCancelled;
+        public int ProbeCalls;                         // codex login status, each look
         public TaskCompletionSource<bool>? Hold;
         public bool FinishAnyway;                      // a cancellation arrives too late: the picture comes back
         public string? Status = "Logged in using ChatGPT";
@@ -269,8 +338,18 @@ public class EnhanceWorkerTests
                 ? new CodexResult(null, f, "") { Account = Account } : new CodexResult(Png, null, "");
         }, async _ =>
         {
+            Interlocked.Increment(ref ProbeCalls);
             if (ProbeHold is { } probe) await probe.Task;
             return Status;
+        }, async ct =>
+        {
+            Interlocked.Increment(ref ModelCalls);
+            if (ModelsHold is { } hold)
+            {
+                using var reg = ct.Register(() => { ModelsCancelled = true; hold.TrySetCanceled(); });
+                await hold.Task;
+            }
+            return Models;
         });
 
         /// <summary>Set before the start: Codex is not looked for until it is released.</summary>
@@ -328,6 +407,170 @@ public class EnhanceWorkerTests
         Until(() => c.Current.Shell.EnhanceHeld is { Count: 1 }, "the finished picture is offered for a remake");
         Assert.Equal(Settings.DefaultEnhanceModel, Settings.Load(Data(t)).EnhanceModel);
         Assert.Equal(2, fake.Calls);
+    }
+
+    [Fact]
+    public void The_accounts_models_are_read_while_enhancing_or_when_the_list_is_opened_and_never_otherwise()
+    {
+        // #105: a refresh may reach OpenAI. Off, nobody asked: not read until the list opens.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var fake = new Fake();
+        using (var c = Started(t, fake, enhance: false))
+        {
+            Until(() => c.Current.CodexProbed, "Codex looked for");
+            Settle();
+            Assert.Equal(0, fake.ModelCalls);
+            Assert.Null(c.Current.CodexModels);
+            c.ListCodexModels();
+            Until(() => c.Current.CodexModels is not null, "the models, once asked");
+            Assert.Equal(["gpt-6.2-astra", "gpt-6-luna"], c.Current.CodexModels);
+            Assert.True(c.Current.CodexModelsAccount);
+            Assert.Equal(0, fake.Calls);
+        }
+        // Enhancing: read on its own. Codex's bundled fallback is said to be one.
+        using (var on = Started(t, new Fake { Models = new(["gpt-6-luna"], false) }, enhance: true))
+        {
+            Until(() => on.Current.CodexModels is not null, "the models, while enhancing");
+            Assert.Equal(["gpt-6-luna"], on.Current.CodexModels);
+            Assert.False(on.Current.CodexModelsAccount);
+        }
+        // Installed, signed out ("codex login status" failed): nothing to ask it. Signed in since:
+        // opening the list looks again. Signed out again: the list goes.
+        var later = new Fake { Status = CodexImageGen.InstalledNotSignedIn };
+        using (var c = Started(t, later, enhance: false))
+        {
+            Until(() => c.Current.CodexProbed, "Codex looked for");
+            c.ListCodexModels();
+            Settle();
+            Assert.Equal(0, later.ModelCalls);
+            Assert.Null(c.Current.CodexModels);
+            later.Status = "Logged in using ChatGPT";
+            c.ListCodexModels();
+            Until(() => c.Current.CodexModels is not null, "the models, once signed in");
+            later.Status = CodexImageGen.InstalledNotSignedIn;
+            c.ListCodexModels();
+            Until(() => c.Current.CodexModels is null && c.Current.CodexStatus == CodexImageGen.InstalledNotSignedIn, "the list gone at sign-out");
+            Assert.Equal(1, later.ModelCalls);
+        }
+    }
+
+    [Fact]
+    public void The_model_list_is_read_while_a_picture_is_in_flight()
+    {
+        // #105: opening the list mid-batch is answered at once, not after the roster.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new Fake { Hold = hold };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.Calls) == 1 && c.Current.CodexModels is not null, "a picture in flight, and the models");
+        fake.Models = new(["gpt-7-nova"], true);
+        c.ListCodexModels();
+        Until(() => c.Current.CodexModels is ["gpt-7-nova"], "read again, the picture still in flight");
+        Assert.False(hold.Task.IsCompleted);
+        Assert.Equal(1, fake.Calls);
+        hold.TrySetResult(true);
+    }
+
+    [Fact]
+    public void Asked_again_while_reading_the_models_are_read_once_more()
+    {
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new Fake { ModelsHold = hold };
+        using var c = Started(t, fake, enhance: false);
+        Until(() => c.Current.CodexProbed, "Codex looked for");
+        c.ListCodexModels();
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 1, "the first read under way");
+        // The list opened twice more meanwhile: one more read, after this one, not two beside it.
+        c.ListCodexModels();
+        c.ListCodexModels();
+        fake.ModelsHold = null;
+        hold.TrySetResult(true);
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 2 && c.Current.CodexModels is not null, "read once more");
+        Settle();
+        Assert.Equal(2, fake.ModelCalls);
+    }
+
+    [Fact]
+    public void A_list_opened_as_a_read_ends_gets_one_worker_not_two()
+    {
+        // Codex on #106: the ending reader gave up the list, then looked again after telling the
+        // window - by then a new open had started a reader of its own, and both read.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var fake = new Fake { Hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 1 && c.Current.CodexModels is not null, "the read while enhancing");
+        Settle();
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opened = 0;
+        c.Changed += () =>
+        {
+            // The window, told of the new list, opens it again at once: that read is held.
+            if (c.Current.CodexModels is ["gpt-7-nova"] && Interlocked.Exchange(ref opened, 1) == 0)
+            {
+                fake.ModelsHold = hold;
+                c.ListCodexModels();
+            }
+        };
+        fake.Models = new(["gpt-7-nova"], true);
+        c.ListCodexModels();
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 3, "the open from the notification read");
+        Settle();
+        Assert.Equal(3, fake.ModelCalls);
+        hold.TrySetResult(true);
+    }
+
+    [Fact]
+    public void An_automatic_read_queued_behind_another_is_dropped_once_enhancement_is_off()
+    {
+        // Codex on #106: off means no read nobody asked for, even one queued while it was on.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new Fake { ModelsHold = hold };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 1 && Volatile.Read(ref fake.Calls) == 1, "the read while enhancing, held, and the picture made");
+        Settle();
+        var probes = Volatile.Read(ref fake.ProbeCalls);
+        c.SetEnhance(true, 20, EnhanceStyles.WowLike);   // a setting changed: Codex looked at again, and its list
+        Until(() => Volatile.Read(ref fake.ProbeCalls) > probes, "the look that queues a read");
+        Settle();
+        c.SetEnhance(false, 20, EnhanceStyles.WowLike);
+        fake.ModelsHold = null;
+        hold.TrySetResult(true);
+        Until(() => c.Current.CodexModels is not null, "the first read published");
+        Settle();
+        Assert.Equal(1, fake.ModelCalls);
+        Assert.NotNull(c.Current.CodexModels);   // the dropped read leaves the list as it was
+        // The player's own open still reads while off.
+        c.ListCodexModels();
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 2, "read when the list is opened");
+    }
+
+    [Fact]
+    public async Task Quitting_cancels_the_model_lists_codex_call()
+    {
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var fake = new Fake { ModelsHold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var c = Started(t, fake, enhance: false);
+        Until(() => c.Current.CodexProbed, "Codex looked for");
+        c.ListCodexModels();
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 1, "the list's Codex call hanging");
+        var stopped = c.StopAsync();
+        Until(() => fake.ModelsCancelled, "cancelled at Quit", seconds: 5);
+        Assert.Same(stopped, await Task.WhenAny(stopped, Task.Delay(TimeSpan.FromSeconds(10))));
+        c.Dispose();
     }
 
     [Fact]

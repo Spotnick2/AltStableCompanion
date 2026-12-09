@@ -12,6 +12,13 @@ public sealed record CodexJob(string Prompt, string ReferencePng, string Model, 
 /// reason for the attempt record; <see cref="Detail"/> is the tail of what Codex printed,
 /// for the log.
 /// </summary>
+/// <summary>
+/// The models Codex offers (#105). <see cref="Account"/>: not Codex's bundled fallback - the
+/// signed-in account's catalog, or one the player configured with <c>model_catalog_json</c>
+/// (rust-v0.175.0 <c>model_catalog.rs</c>) - so only then may the window say a model is not on it.
+/// </summary>
+public sealed record CodexModelList(IReadOnlyList<string> Models, bool Account);
+
 public sealed record CodexResult(byte[]? Png, string? Failure, string Detail)
 {
     public bool Ok => Png is not null;
@@ -112,6 +119,97 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
     }
 
     public static readonly TimeSpan LoginStatusTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>What <c>codex login status</c> stands for when it fails: on this PC, not signed in.</summary>
+    public const string InstalledNotSignedIn = "installed";
+
+    /// <summary>
+    /// The models Codex offers for this job (#105), in Codex's order, from <c>codex debug models</c>;
+    /// null when the command fails, times out or prints something this cannot read. Measured on
+    /// codex-cli 0.175.0: the account's own catalog, refreshed from OpenAI and cached in
+    /// <c>~\.codex\models_cache.json</c>. But when the refresh fails and no catalog of this
+    /// account is cached, Codex answers with its fallback - the bundled catalog, the one
+    /// <c>--bundled</c> prints - and still exits 0 (models-manager <c>models_for_entry</c>,
+    /// rust-v0.175.0). So the list is one Codex really uses (<see cref="CodexModelList.Account"/>:
+    /// the account's, or a configured <c>model_catalog_json</c>) only when it is not the bundled
+    /// one; otherwise it is suggestions. <c>debug</c> is no stable
+    /// interface: a list to pick from and a warning, never a reason to refuse a launch.
+    /// </summary>
+    public static async Task<CodexModelList?> ListModelsAsync(string executable, CancellationToken ct)
+    {
+        if (await DebugModelsAsync(executable, ["debug", "models"], ct) is not { } models) return null;
+        // Local, no refresh. A CLI that cannot say is no proof either way: suggestions.
+        var bundled = ct.IsCancellationRequested ? null : await DebugModelsAsync(executable, ["debug", "models", "--bundled"], ct);
+        return new CodexModelList(models, bundled is not null && !bundled.ToHashSet(StringComparer.Ordinal).SetEquals(models));
+    }
+
+    private static async Task<IReadOnlyList<string>?> DebugModelsAsync(string executable, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(LoginStatusTimeout);
+        try
+        {
+            using var p = Process.Start(StartInfo(executable, args, null, null));
+            if (p is null) return null;
+            try
+            {
+                p.StandardInput.Close();
+                var output = p.StandardOutput.ReadToEndAsync(timeout.Token);
+                var error = p.StandardError.ReadToEndAsync(timeout.Token);
+                await p.WaitForExitAsync(timeout.Token);
+                var json = await output;
+                await error;
+                return p.ExitCode == 0 ? ParseModels(json) : null;
+            }
+            catch (OperationCanceledException)
+            {
+                Kill(p);
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The slugs of <c>codex debug models</c>' output that a player may pick: shown in Codex's
+    /// own <c>/model</c> menu (<c>visibility</c> "list"; "hide" never is), taking an image (the
+    /// reference goes with <c>-i</c>; a model that does not say is kept), and a name
+    /// <see cref="Arguments"/> accepts. Null when it is not that JSON.
+    /// </summary>
+    public static IReadOnlyList<string>? ParseModels(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("models", out var models)
+                || models.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+            var slugs = new List<string>();
+            foreach (var m in models.EnumerateArray())
+            {
+                if (m.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                if (!Text(m, "slug", out var slug) || !IsModelName(slug)) continue;
+                if (!Text(m, "visibility", out var visibility) || visibility != "list") continue;
+                if (m.TryGetProperty("input_modalities", out var input) && input.ValueKind == System.Text.Json.JsonValueKind.Array
+                    && !input.EnumerateArray().Any(i => i.ValueKind == System.Text.Json.JsonValueKind.String && i.GetString() == "image")) continue;
+                if (!slugs.Contains(slug, StringComparer.Ordinal)) slugs.Add(slug);
+            }
+            return slugs;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+
+        static bool Text(System.Text.Json.JsonElement e, string name, out string value)
+        {
+            value = e.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString()! : "";
+            return value.Length > 0;
+        }
+    }
 
     private static void Kill(Process p)
     {

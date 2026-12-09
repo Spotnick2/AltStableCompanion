@@ -8,7 +8,8 @@ namespace AltStableCompanion.Core;
 /// </summary>
 public sealed record EnhanceHooks(
     Func<CodexJob, string, CancellationToken, Task<CodexResult>> Generate,
-    Func<CancellationToken, Task<string?>> CodexFound)
+    Func<CancellationToken, Task<string?>> CodexFound,
+    Func<CancellationToken, Task<CodexModelList?>>? CodexModels = null)
 {
     /// <summary>
     /// The real thing: the CLI on PATH, its own home, its login status - looked for at each
@@ -18,7 +19,8 @@ public sealed record EnhanceHooks(
         (job, dir, ct) => CodexImageGen.Find() is { } exe
             ? new CodexImageGen(exe, CodexImageGen.DefaultHome()).GenerateAsync(job, dir, ct)
             : Task.FromResult(new CodexResult(null, "codex is not on PATH", "")),
-        async ct => CodexImageGen.Find() is { } exe ? await CodexImageGen.LoginStatusAsync(exe, ct) ?? "installed" : null);
+        async ct => CodexImageGen.Find() is { } exe ? await CodexImageGen.LoginStatusAsync(exe, ct) ?? CodexImageGen.InstalledNotSignedIn : null,
+        async ct => CodexImageGen.Find() is { } exe ? await CodexImageGen.ListModelsAsync(exe, ct) : null);
 }
 
 /// <summary>
@@ -52,7 +54,13 @@ public sealed partial class Controller
     private bool _codexProbed;
     private DateTime _codexProbedAt;                         // UTC; looked for again after ProbeAgain, or when asked
     private bool _reprobeCodex;
-    private int _sweptGeneration = -1;                       // the install whose open records were closed
+    // #105: the account's models are read on a task of their own, never behind a picture in
+    // flight; asked again while it runs, it runs once more. Under _gate.
+    private bool _listing, _listAgain, _listProbe;
+    private Task? _listTask;
+    // Cancelled at Quit: a Codex call the enhancer made on its own is killed with the app.
+    private readonly CancellationTokenSource _enhanceStop = new();
+    private int _sweptGeneration = -1;                      // the install whose open records were closed
     private string? _enhanceRefused;                         // why nobody is eligible right now, logged once
     // The pictures the player asked for again: the SIGNATURES that were held at the click - a
     // character, a capture, a combination - and nothing else. Kept in the data dir, so a batch
@@ -134,7 +142,9 @@ public sealed partial class Controller
             {
                 await _enhanceWake.WaitAsync();
                 lock (_gate) { if (_stopping) return; }
-                await ProbeCodexAsync();
+                // Read with each look for Codex while enhancing; never while off and unasked -
+                // a refresh may reach OpenAI.
+                if (await ProbeCodexAsync() && EnhanceOn()) StartListing(probe: false);
                 _batch = null;   // a wake looks at everyone again; the launches of one wake share that look
                 while (true)
                 {
@@ -181,7 +191,8 @@ public sealed partial class Controller
 
     // Once at the start, so the window is right before the box is ticked; then, while
     // enhancing, when the window asked (the setting changed) or after a while.
-    private async Task ProbeCodexAsync()
+    // True when it looked.
+    private async Task<bool> ProbeCodexAsync()
     {
         bool probe;
         lock (_gate)
@@ -189,16 +200,99 @@ public sealed partial class Controller
             probe = !_codexProbed || (_settings.Enhance && (_reprobeCodex || DateTime.UtcNow - _codexProbedAt > ProbeAgain));
             _reprobeCodex = false;
         }
-        if (!probe) return;
-        var status = await _enhance!.CodexFound(CancellationToken.None);
+        if (!probe) return false;
+        var status = await _enhance!.CodexFound(_enhanceStop.Token);
+        lock (_gate) Probed(status);
+        Changed?.Invoke();
+        return true;
+    }
+
+    // Under _gate.
+    private void Probed(string? status)
+    {
+        _codexProbed = true;
+        _codexProbedAt = DateTime.UtcNow;
+        _codexStatus = status;
+        _current = _current with { CodexStatus = status, CodexProbed = true };
+    }
+
+    private bool EnhanceOn() { lock (_gate) return _settings.Enhance; }
+
+    private static bool SignedIn(string? status) => status is not null && status != CodexImageGen.InstalledNotSignedIn;
+
+    /// <summary>
+    /// The window opened the model list (#105): whether Codex is signed in is looked at again -
+    /// the player may have installed it or signed in since - and, if it is, its models are read.
+    /// </summary>
+    public void ListCodexModels() => StartListing(probe: true);
+
+    private void StartListing(bool probe)
+    {
         lock (_gate)
         {
-            _codexProbed = true;
-            _codexProbedAt = DateTime.UtcNow;
-            _codexStatus = status;
-            _current = _current with { CodexStatus = status, CodexProbed = true };
+            if (_stopping || _enhance?.CodexModels is null) return;
+            _listProbe |= probe;
+            if (_listing) { _listAgain = true; return; }
+            _listing = true;
+            _listTask = Task.Run(ListModelsAsync);
         }
-        Changed?.Invoke();
+    }
+
+    private async Task ListModelsAsync()
+    {
+        try
+        {
+            await ListModelsLoopAsync(_enhanceStop.Token);
+        }
+        catch (Exception ex)
+        {
+            if (ex is not OperationCanceledException) _log?.Write($"enhance: Codex's models could not be listed: {ex.Message}");
+            lock (_gate) _listing = false;
+        }
+    }
+
+    // Until nobody asked again meanwhile. Leaves _listing false, or true when the app stops.
+    // Whether this worker goes on is decided under the lock that gives up _listing: once it
+    // is false, a new request starts a worker of its own, and this one must be done.
+    private async Task ListModelsLoopAsync(CancellationToken stop)
+    {
+        while (true)
+        {
+            bool probe;
+            bool read;
+            string? status;
+            lock (_gate)
+            {
+                // Only the player's open counts while enhancement is off: an automatic read
+                // queued while it was on is dropped once it is turned off - a read may reach OpenAI.
+                probe = _listProbe;
+                read = probe || _settings.Enhance;
+                _listProbe = false; _listAgain = false; status = _codexStatus;
+            }
+            if (probe)
+            {
+                status = await _enhance!.CodexFound(stop);
+                lock (_gate) { if (_stopping) return; Probed(status); }
+            }
+            CodexModelList? models = null;
+            if (read && SignedIn(status) && !stop.IsCancellationRequested)
+            {
+                try { models = await _enhance!.CodexModels!(stop); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { _log?.Write($"enhance: Codex's models could not be listed: {ex.Message}"); }
+            }
+            bool again;
+            lock (_gate)
+            {
+                if (_stopping) return;
+                // Signed out, gone or failed: no list, and the window's field is a plain box.
+                // A dropped automatic read leaves the list as it was.
+                if (read) _current = _current with { CodexModels = models?.Models, CodexModelsAccount = models?.Account ?? false };
+                again = _listAgain;
+                if (!again) _listing = false;
+            }
+            if (read) Changed?.Invoke();
+            if (!again) return;
+        }
     }
 
     /// <summary>
@@ -1063,6 +1157,7 @@ public sealed partial class Controller
         CancellationTokenSource? cancel;
         lock (_gate) { cancel = _jobCts; _jobCts = null; }
         cancel?.Cancel();
+        try { _enhanceStop.Cancel(); } catch (ObjectDisposedException) { }
         WakeEnhancer();
     }
 }

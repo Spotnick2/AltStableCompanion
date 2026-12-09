@@ -46,6 +46,12 @@ public sealed record Snapshot(
 {
     public string EnhanceModel { get; init; } = Settings.DefaultEnhanceModel;
 
+    /// <summary>The models Codex offers the signed-in account (#105), or null when not read or not readable.</summary>
+    public IReadOnlyList<string>? CodexModels { get; init; }
+
+    /// <summary>The list is not Codex's bundled fallback (the account's, or a configured catalog): only then is a model not on it worth a warning.</summary>
+    public bool CodexModelsAccount { get; init; }
+
     /// <summary>The Google Sheet export (#82): connected or not, and what the last export came to.</summary>
     public SheetState Sheets { get; init; } = new();
 }
@@ -315,6 +321,8 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
             lock (_passGate) { }
             // The picture in flight was told to stop; its child is killed, its record written.
             if (_enhanceLoop is { } loop) await Task.WhenAny(loop, Task.Delay(TimeSpan.FromSeconds(15)));
+            // The model list's Codex call, if any (#105), was cancelled with it: its child is killed.
+            if (_listTask is { } list) await Task.WhenAny(list, Task.Delay(TimeSpan.FromSeconds(5)));
             // A request in flight is cancelled with the worker.
             if (_armoryLoop is { } armory) await Task.WhenAny(armory, Task.Delay(TimeSpan.FromSeconds(5)));
             await WaitForSheetsAsync();
