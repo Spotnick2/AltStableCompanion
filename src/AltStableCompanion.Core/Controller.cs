@@ -49,7 +49,7 @@ public sealed record Snapshot(
     /// <summary>The models Codex offers the signed-in account (#105), or null when not read or not readable.</summary>
     public IReadOnlyList<string>? CodexModels { get; init; }
 
-    /// <summary>The list is the account's own, not Codex's bundled fallback: only then is a model not on it worth a warning.</summary>
+    /// <summary>The list is not Codex's bundled fallback (the account's, or a configured catalog): only then is a model not on it worth a warning.</summary>
     public bool CodexModelsAccount { get; init; }
 
     /// <summary>The Google Sheet export (#82): connected or not, and what the last export came to.</summary>

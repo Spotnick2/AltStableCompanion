@@ -252,33 +252,46 @@ public sealed partial class Controller
     }
 
     // Until nobody asked again meanwhile. Leaves _listing false, or true when the app stops.
+    // Whether this worker goes on is decided under the lock that gives up _listing: once it
+    // is false, a new request starts a worker of its own, and this one must be done.
     private async Task ListModelsLoopAsync(CancellationToken stop)
     {
         while (true)
         {
             bool probe;
+            bool read;
             string? status;
-            lock (_gate) { probe = _listProbe; _listProbe = false; _listAgain = false; status = _codexStatus; }
+            lock (_gate)
+            {
+                // Only the player's open counts while enhancement is off: an automatic read
+                // queued while it was on is dropped once it is turned off - a read may reach OpenAI.
+                probe = _listProbe;
+                read = probe || _settings.Enhance;
+                _listProbe = false; _listAgain = false; status = _codexStatus;
+            }
             if (probe)
             {
                 status = await _enhance!.CodexFound(stop);
                 lock (_gate) { if (_stopping) return; Probed(status); }
             }
             CodexModelList? models = null;
-            if (SignedIn(status) && !stop.IsCancellationRequested)
+            if (read && SignedIn(status) && !stop.IsCancellationRequested)
             {
                 try { models = await _enhance!.CodexModels!(stop); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { _log?.Write($"enhance: Codex's models could not be listed: {ex.Message}"); }
             }
+            bool again;
             lock (_gate)
             {
                 if (_stopping) return;
                 // Signed out, gone or failed: no list, and the window's field is a plain box.
-                _current = _current with { CodexModels = models?.Models, CodexModelsAccount = models?.Account ?? false };
-                if (!_listAgain) _listing = false;
+                // A dropped automatic read leaves the list as it was.
+                if (read) _current = _current with { CodexModels = models?.Models, CodexModelsAccount = models?.Account ?? false };
+                again = _listAgain;
+                if (!again) _listing = false;
             }
-            Changed?.Invoke();
-            lock (_gate) { if (!_listing) return; }
+            if (read) Changed?.Invoke();
+            if (!again) return;
         }
     }
 

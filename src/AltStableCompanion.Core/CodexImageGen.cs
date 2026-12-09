@@ -13,8 +13,9 @@ public sealed record CodexJob(string Prompt, string ReferencePng, string Model, 
 /// for the log.
 /// </summary>
 /// <summary>
-/// The models Codex offers (#105). <see cref="Account"/>: the signed-in account's own catalog,
-/// not Codex's bundled fallback - only then may the window say a model is not offered.
+/// The models Codex offers (#105). <see cref="Account"/>: not Codex's bundled fallback - the
+/// signed-in account's catalog, or one the player configured with <c>model_catalog_json</c>
+/// (rust-v0.175.0 <c>model_catalog.rs</c>) - so only then may the window say a model is not on it.
 /// </summary>
 public sealed record CodexModelList(IReadOnlyList<string> Models, bool Account);
 
@@ -129,8 +130,9 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
     /// <c>~\.codex\models_cache.json</c>. But when the refresh fails and no catalog of this
     /// account is cached, Codex answers with its fallback - the bundled catalog, the one
     /// <c>--bundled</c> prints - and still exits 0 (models-manager <c>models_for_entry</c>,
-    /// rust-v0.175.0). So the list is the account's (<see cref="CodexModelList.Account"/>) only
-    /// when it is not the bundled one; otherwise it is suggestions. <c>debug</c> is no stable
+    /// rust-v0.175.0). So the list is one Codex really uses (<see cref="CodexModelList.Account"/>:
+    /// the account's, or a configured <c>model_catalog_json</c>) only when it is not the bundled
+    /// one; otherwise it is suggestions. <c>debug</c> is no stable
     /// interface: a list to pick from and a warning, never a reason to refuse a launch.
     /// </summary>
     public static async Task<CodexModelList?> ListModelsAsync(string executable, CancellationToken ct)

@@ -82,7 +82,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private string _enhanceModel = Settings.DefaultEnhanceModel;
     private string _enhanceModelInput = Settings.DefaultEnhanceModel;
     private IReadOnlyList<string>? _codexModels;   // Codex's, from Core (#105); null: not read
-    private bool _codexModelsAccount;              // the account's own list, not Codex's bundled fallback
+    private bool _codexModelsAccount;              // not Codex's bundled fallback: the account's list, or a configured catalog
     private bool _modelListOpen;
     private string? _codexStatus;
     private bool _rosterCapable;

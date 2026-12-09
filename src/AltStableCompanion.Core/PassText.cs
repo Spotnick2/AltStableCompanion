@@ -708,14 +708,15 @@ public static class PassText
     }
 
     /// <summary>
-    /// The model in force, against the models Codex offers the account (#105): a warning when
-    /// it is not one of them, or null - also when the list is unknown or empty, or is Codex's
-    /// bundled fallback rather than the account's own (<paramref name="account"/> false). A
+    /// The model in force, against the models Codex lists (#105): a warning when it is not one
+    /// of them, or null - also when the list is unknown or empty, or is Codex's bundled fallback
+    /// (<paramref name="account"/> false). It speaks of Codex's list, not the account's: a
+    /// catalog the player configured (<c>model_catalog_json</c>) is listed the same way. A
     /// warning only: the list comes from an undocumented command, and Codex has the last word.
     /// </summary>
     public static string? ModelWarning(string model, IReadOnlyList<string>? offered, bool account) =>
         account && offered is { Count: > 0 } && !offered.Contains(model, StringComparer.Ordinal)
-            ? $"Codex does not list {model} for your account, and may refuse it." : null;
+            ? $"{model} is not on Codex's model list, so Codex may refuse it." : null;
 
     public const string EnhanceTurnedOffTitle = "Portrait enhancement turned off";
 

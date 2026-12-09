@@ -179,7 +179,7 @@ public class PassTextTests
         const string error = "ERROR: The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account.";
         Assert.Equal(("Morphisto Ruskador: enhancement failed", error), PassText.EnhanceBalloon(refused with { Outcome = "failed: " + error }, restartOwed: false));
         // #105: the model in force, against the account's list: a warning, only when the list says so.
-        Assert.Equal("Codex does not list gpt-6-astra for your account, and may refuse it.", PassText.ModelWarning("gpt-6-astra", ["gpt-6-luna", "gpt-5.6-luna"], account: true));
+        Assert.Equal("gpt-6-astra is not on Codex's model list, so Codex may refuse it.", PassText.ModelWarning("gpt-6-astra", ["gpt-6-luna", "gpt-5.6-luna"], account: true));
         Assert.Null(PassText.ModelWarning("gpt-6-luna", ["gpt-6-luna", "gpt-5.6-luna"], account: true));
         Assert.Null(PassText.ModelWarning("gpt-6-astra", null, account: true));
         Assert.Null(PassText.ModelWarning("gpt-6-astra", [], account: true));

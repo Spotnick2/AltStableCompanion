@@ -314,6 +314,7 @@ public class EnhanceWorkerTests
         public int ModelCalls;
         public TaskCompletionSource<bool>? ModelsHold;  // the model list's Codex call hangs until cancelled
         public volatile bool ModelsCancelled;
+        public int ProbeCalls;                         // codex login status, each look
         public TaskCompletionSource<bool>? Hold;
         public bool FinishAnyway;                      // a cancellation arrives too late: the picture comes back
         public string? Status = "Logged in using ChatGPT";
@@ -337,6 +338,7 @@ public class EnhanceWorkerTests
                 ? new CodexResult(null, f, "") { Account = Account } : new CodexResult(Png, null, "");
         }, async _ =>
         {
+            Interlocked.Increment(ref ProbeCalls);
             if (ProbeHold is { } probe) await probe.Task;
             return Status;
         }, async ct =>
@@ -493,6 +495,65 @@ public class EnhanceWorkerTests
         Until(() => Volatile.Read(ref fake.ModelCalls) == 2 && c.Current.CodexModels is not null, "read once more");
         Settle();
         Assert.Equal(2, fake.ModelCalls);
+    }
+
+    [Fact]
+    public void A_list_opened_as_a_read_ends_gets_one_worker_not_two()
+    {
+        // Codex on #106: the ending reader gave up the list, then looked again after telling the
+        // window - by then a new open had started a reader of its own, and both read.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var fake = new Fake { Hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 1 && c.Current.CodexModels is not null, "the read while enhancing");
+        Settle();
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opened = 0;
+        c.Changed += () =>
+        {
+            // The window, told of the new list, opens it again at once: that read is held.
+            if (c.Current.CodexModels is ["gpt-7-nova"] && Interlocked.Exchange(ref opened, 1) == 0)
+            {
+                fake.ModelsHold = hold;
+                c.ListCodexModels();
+            }
+        };
+        fake.Models = new(["gpt-7-nova"], true);
+        c.ListCodexModels();
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 3, "the open from the notification read");
+        Settle();
+        Assert.Equal(3, fake.ModelCalls);
+        hold.TrySetResult(true);
+    }
+
+    [Fact]
+    public void An_automatic_read_queued_behind_another_is_dropped_once_enhancement_is_off()
+    {
+        // Codex on #106: off means no read nobody asked for, even one queued while it was on.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new Fake { ModelsHold = hold };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 1 && Volatile.Read(ref fake.Calls) == 1, "the read while enhancing, held, and the picture made");
+        Settle();
+        var probes = Volatile.Read(ref fake.ProbeCalls);
+        c.SetEnhance(true, 20, EnhanceStyles.WowLike);   // a setting changed: Codex looked at again, and its list
+        Until(() => Volatile.Read(ref fake.ProbeCalls) > probes, "the look that queues a read");
+        Settle();
+        c.SetEnhance(false, 20, EnhanceStyles.WowLike);
+        fake.ModelsHold = null;
+        hold.TrySetResult(true);
+        Until(() => c.Current.CodexModels is not null, "the first read published");
+        Settle();
+        Assert.Equal(1, fake.ModelCalls);
+        Assert.NotNull(c.Current.CodexModels);   // the dropped read leaves the list as it was
+        // The player's own open still reads while off.
+        c.ListCodexModels();
+        Until(() => Volatile.Read(ref fake.ModelCalls) == 2, "read when the list is opened");
     }
 
     [Fact]
