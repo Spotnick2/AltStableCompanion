@@ -29,10 +29,10 @@ public sealed partial class Controller
                 // Where the player's own API client stands, never the client itself.
                 + _current.BlizzardClient switch
                 {
-                    BlizzardClientState.Saved => "; Blizzard API client saved",
-                    BlizzardClientState.Refused => "; Blizzard API client refused this run",
-                    BlizzardClientState.Unreadable => "; Blizzard API client cannot be read",
-                    BlizzardClientState.NotDeleted => "; Blizzard API client removed, its file not deleted (not used)",
+                    ApiClientState.Saved => "; Blizzard API client saved",
+                    ApiClientState.Refused => "; Blizzard API client refused this run",
+                    ApiClientState.Unreadable => "; Blizzard API client cannot be read",
+                    ApiClientState.NotDeleted => "; Blizzard API client removed, its file not deleted (not used)",
                     _ => "",
                 },
                 // Connected or not: never the sign-in, nor the spreadsheet's address.
@@ -43,6 +43,15 @@ public sealed partial class Controller
                         + (_settings.SheetAutoExport ? $", exports {_settings.SheetAutoMinutes} minutes after the game closes" : ", exports when asked"),
                     GoogleState.Connecting => "connecting",
                     _ => "not connected",
+                },
+                // Where the player's own Warcraft Logs client stands, never the client itself.
+                _current.WarcraftLogsClient switch
+                {
+                    ApiClientState.Saved => "API client saved",
+                    ApiClientState.Refused => "API client refused this run",
+                    ApiClientState.Unreadable => "API client cannot be read",
+                    ApiClientState.NotDeleted => "API client removed, its file not deleted (not used)",
+                    _ => "no API client",
                 });
         }
         var now = _clock();

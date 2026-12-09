@@ -117,10 +117,14 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private bool _armoryAuto = true;
     private bool _armoryLimit = true;
     private int _armoryMax = Core.Armory.DefaultDailyMax;
-    private BlizzardClientState _blizzard;
+    private ApiClientState _blizzard;
     private string _blizzardId = "";
     private string _blizzardSecret = "";
     private string? _blizzardNote;
+    private ApiClientState _logs;
+    private string _logsId = "";
+    private string _logsSecret = "";
+    private string? _logsNote;
     private SheetState _sheets = new();
     private UpdateState _update = new();
     private string _search = "";
@@ -158,6 +162,10 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         TestBlizzard = new Command(TestBlizzardClient);
         RemoveBlizzard = new Command(() => BlizzardNote = controller.RemoveBlizzardClient());
         OpenBlizzardClients = new Command(() => OpenUrl(PassText.BlizzardClientsUrl));
+        SaveLogs = new Command(SaveLogsClient);
+        TestLogs = new Command(TestLogsClient);
+        RemoveLogs = new Command(() => LogsNote = controller.RemoveWarcraftLogsClient());
+        OpenLogsClients = new Command(() => OpenUrl(PassText.WarcraftLogsClientsUrl));
         ConnectGoogle = new Command(() => controller.ConnectGoogle(uri => OpenUrl(uri.OriginalString)));
         CancelGoogle = new Command(controller.CancelGoogleConnect);
         DisconnectGoogle = new Command(controller.DisconnectGoogle);
@@ -219,9 +227,9 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     public string BlizzardClientSecret { get => _blizzardSecret; set => Set(ref _blizzardSecret, value); }
 
     /// <summary>A client is saved (refused or not): Test and Remove, no boxes.</summary>
-    public bool BlizzardSaved => _blizzard is BlizzardClientState.Saved or BlizzardClientState.Refused;
+    public bool BlizzardSaved => _blizzard is ApiClientState.Saved or ApiClientState.Refused;
     /// <summary>Remove shows for a saved client, and for one whose file would not be deleted, to try again.</summary>
-    public bool BlizzardRemovable => BlizzardSaved || _blizzard is BlizzardClientState.NotDeleted;
+    public bool BlizzardRemovable => BlizzardSaved || _blizzard is ApiClientState.NotDeleted;
     public bool BlizzardEntering => !BlizzardSaved;
 
     /// <summary>The last Test's or Save's words, else where the client stands.</summary>
@@ -253,6 +261,55 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         {
             TestBlizzard.Enabled = true;
             BlizzardNote = t.IsCompletedSuccessfully ? t.Result : "Battle.net could not be asked.";
+        }));
+    }
+
+    // ---- the optional Warcraft Logs API client (#109): typed once, never shown again; sends only on Test
+    public Command SaveLogs { get; }
+    public Command TestLogs { get; }
+    public Command RemoveLogs { get; }
+    public Command OpenLogsClients { get; }
+    public string LogsExplanation => PassText.WarcraftLogsExplanation;
+    public string LogsClientId { get => _logsId; set => Set(ref _logsId, value); }
+    public string LogsClientSecret { get => _logsSecret; set => Set(ref _logsSecret, value); }
+
+    /// <summary>A client is saved (refused or not): Test and Remove, no boxes.</summary>
+    public bool LogsSaved => _logs is ApiClientState.Saved or ApiClientState.Refused;
+    /// <summary>Remove shows for a saved client, and for one whose file would not be deleted, to try again.</summary>
+    public bool LogsRemovable => LogsSaved || _logs is ApiClientState.NotDeleted;
+    public bool LogsEntering => !LogsSaved;
+
+    /// <summary>The last Test's or Save's words, else where the client stands.</summary>
+    public string LogsStatus => _logsNote ?? PassText.WarcraftLogsState(_logs);
+
+    private string? LogsNote
+    {
+        get => _logsNote;
+        set { if (Set(ref _logsNote, value)) Raise(nameof(LogsStatus)); }
+    }
+
+    private void SaveLogsClient()
+    {
+        var problem = _controller.SetWarcraftLogsClient(_logsId, _logsSecret);
+        if (problem is null)
+        {
+            // Out of the window's memory too: what was typed is never shown again.
+            LogsClientId = "";
+            LogsClientSecret = "";
+        }
+        LogsNote = problem;
+    }
+
+    private const string AskingLogs = "Asking Warcraft Logs...";
+
+    private void TestLogsClient()
+    {
+        TestLogs.Enabled = false;
+        LogsNote = AskingLogs;
+        _controller.TestWarcraftLogsClientAsync().ContinueWith(t => Dispatcher.UIThread.Post(() =>
+        {
+            TestLogs.Enabled = true;
+            LogsNote = t.IsCompletedSuccessfully ? t.Result : "Warcraft Logs could not be asked.";
         }));
     }
 
@@ -1107,6 +1164,13 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
             Raise(nameof(BlizzardRemovable));
             if (_blizzardNote != "Asking Battle.net...") _blizzardNote = null;
             Raise(nameof(BlizzardStatus));
+        }
+        if (Set(ref _logs, now.WarcraftLogsClient, nameof(LogsSaved)))
+        {
+            Raise(nameof(LogsEntering));
+            Raise(nameof(LogsRemovable));
+            if (_logsNote != AskingLogs) _logsNote = null;
+            Raise(nameof(LogsStatus));
         }
 
         // Through the fields: this is the controller telling the window, not the player.

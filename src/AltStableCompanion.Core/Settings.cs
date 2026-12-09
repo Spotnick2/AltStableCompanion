@@ -144,6 +144,9 @@ public sealed record Settings
     /// </summary>
     public bool BlizzardRemoved { get; init; }
 
+    /// <summary>The same for the Warcraft Logs API client (#109).</summary>
+    public bool WarcraftLogsRemoved { get; init; }
+
     /// <summary>
     /// The spreadsheet the Google export writes (#82), and its address for "Open sheet"; null
     /// until the first export makes one. Kept through a Disconnect: connecting the same Google
@@ -228,6 +231,7 @@ public sealed record Settings
         && ArmoryDailyLimit == other.ArmoryDailyLimit
         && ArmoryDailyMax == other.ArmoryDailyMax
         && BlizzardRemoved == other.BlizzardRemoved
+        && WarcraftLogsRemoved == other.WarcraftLogsRemoved
         && HideGoneCharacters == other.HideGoneCharacters
         && GoogleSheetId == other.GoogleSheetId
         && GoogleSheetUrl == other.GoogleSheetUrl

@@ -38,8 +38,9 @@ internal sealed partial class App : Application
             // controller never uses it unless the player turned enhancement on. The real way
             // to GitHub: this exe, its stamped version, and the network - used on a press.
             // The Google client this build carries, if any (#82): used on a press of Connect.
+            // Warcraft Logs (#109): the player's own client, used on a press of Test.
             _controller = new Controller(Options, enhance: EnhanceHooks.Real(), update: UpdateHooks.Real(), armoryHttp: ArmoryClient.Real,
-                sheets: SheetHooks.Real());
+                sheets: SheetHooks.Real(), logsHttp: ArmoryClient.Real);
             // Subscribed BEFORE Start: the first pass begins inside it.
             _controller.Changed += QueueRefresh;
             _controller.PassCompleted += report => Dispatcher.UIThread.Post(() => Announce(report));

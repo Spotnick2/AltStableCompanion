@@ -510,8 +510,8 @@ public sealed partial class Controller
     private void PublishBlizzardState()
     {
         var state = _blizzardClient is null
-            ? (_blizzardNotDeleted ? BlizzardClientState.NotDeleted : _blizzardUnreadable ? BlizzardClientState.Unreadable : BlizzardClientState.None)
-            : _blizzardRefused ? BlizzardClientState.Refused : BlizzardClientState.Saved;
+            ? (_blizzardNotDeleted ? ApiClientState.NotDeleted : _blizzardUnreadable ? ApiClientState.Unreadable : ApiClientState.None)
+            : _blizzardRefused ? ApiClientState.Refused : ApiClientState.Saved;
         _current = _current with { BlizzardClient = state };
     }
 
@@ -672,7 +672,7 @@ public sealed partial class Controller
         _blizzard?.Forget();
         _log?.Write(deleted ? "armory: the Blizzard API client was removed" : "armory: the Blizzard API client is no longer used; its file is still there");
         Changed?.Invoke();
-        return deleted ? null : PassText.BlizzardState(BlizzardClientState.NotDeleted);
+        return deleted ? null : PassText.BlizzardState(ApiClientState.NotDeleted);
     }
 
     private bool DeleteBlizzardClient()

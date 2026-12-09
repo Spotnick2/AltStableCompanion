@@ -38,7 +38,7 @@ public sealed record Snapshot(
     bool ArmoryDailyLimit = true,
     int ArmoryDailyMax = Core.Armory.DefaultDailyMax,
     /// <summary>The player's own Battle.net API client (#63, M3): never the id or the secret, only where it stands.</summary>
-    BlizzardClientState BlizzardClient = BlizzardClientState.None,
+    ApiClientState BlizzardClient = ApiClientState.None,
     /// <summary>"Check the armory now": its progress while it runs, then what it found. Null before the first press this run.</summary>
     ArmorySweep? ArmorySweep = null,
     /// <summary>Characters AltStable no longer has are left out of the list (#77).</summary>
@@ -54,19 +54,9 @@ public sealed record Snapshot(
 
     /// <summary>The Google Sheet export (#82): connected or not, and what the last export came to.</summary>
     public SheetState Sheets { get; init; } = new();
-}
 
-public enum BlizzardClientState
-{
-    None,
-    /// <summary>Saved, and not refused this run.</summary>
-    Saved,
-    /// <summary>A file this Windows user cannot decrypt: enter the client again.</summary>
-    Unreadable,
-    /// <summary>Battle.net refused it this run; the armory carries on without it.</summary>
-    Refused,
-    /// <summary>Removed, but its file could not be deleted: not used, now or at the next start.</summary>
-    NotDeleted,
+    /// <summary>The player's own Warcraft Logs API client (#109): never the id or the secret, only where it stands.</summary>
+    public ApiClientState WarcraftLogsClient { get; init; }
 }
 
 /// <summary>
@@ -100,7 +90,8 @@ public enum BlizzardClientState
 /// </summary>
 public sealed partial class Controller(StartupOptions options, Func<WowInstall?>? detect = null,
     Func<DateTime>? clock = null, EnhanceHooks? enhance = null, UpdateHooks? update = null,
-    Func<HttpMessageHandler>? armoryHttp = null, SheetHooks? sheets = null) : IDisposable
+    Func<HttpMessageHandler>? armoryHttp = null, SheetHooks? sheets = null,
+    Func<HttpMessageHandler>? logsHttp = null) : IDisposable
 {
     private readonly Func<DateTime> _clock = clock ?? (() => DateTime.Now);
     // The way to Codex, or none: a controller made without one never enhances. The app hands
@@ -190,6 +181,7 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
         StartUpdater();
         StartArmory();
         StartSheets();
+        StartWarcraftLogs();
     }
 
     /// <summary>The player picked a folder. False when it is not a WoW folder: nothing changes.</summary>

@@ -149,13 +149,35 @@ public static class PassText
         + "develop.battle.net, create a client with any name (no redirect URL is needed), and copy its ID and secret here. "
         + "They are kept for this Windows user only, and never shown again.";
 
-    /// <summary>Where the client stands, under its buttons.</summary>
-    public static string BlizzardState(BlizzardClientState state) => state switch
+    /// <summary>Where to make a Warcraft Logs API client: Forever's own site, not www (retail).</summary>
+    public const string WarcraftLogsClientsUrl = "https://" + WarcraftLogsApi.Host + "/api/clients/";
+
+    /// <summary>The words under the Warcraft Logs client (#109): what it is for, what it sends, and how to get one.</summary>
+    public const string WarcraftLogsExplanation =
+        "Optional. Raid rankings from Warcraft Logs, for AltStable's Raids page, need your own Warcraft Logs API client. "
+        + "For now only Test uses it: it sends the client ID and secret to forever.warcraftlogs.com for a token, then asks "
+        + "the API how many of the hour's points are left and which raid zones it lists. Nothing about your characters is sent. "
+        + "To get a client, sign in at forever.warcraftlogs.com, create a client with any name (no redirect URL is needed), "
+        + "then on your profile, in the Web API section, click \"Use New Limits\": the Forever API refuses a client without it. "
+        + "Copy the client's ID and secret here. They are kept for this Windows user only, and never shown again.";
+
+    /// <summary>Where the Warcraft Logs client stands, under its buttons.</summary>
+    public static string WarcraftLogsState(ApiClientState state) => state switch
     {
-        BlizzardClientState.Saved => "A client is saved. Test asks Battle.net for a token with it.",
-        BlizzardClientState.Refused => "Battle.net refused the saved client. The armory carries on without it; enter it again, or Test once it is fixed.",
-        BlizzardClientState.Unreadable => "The saved client cannot be read by this Windows user. Enter it again.",
-        BlizzardClientState.NotDeleted => "The client is not used, but its file (blizzard-client.bin, in the app's data folder) could not be deleted. Remove tries again, or delete the file yourself.",
+        ApiClientState.Saved => "A client is saved. Test asks Warcraft Logs for a token and the raid zones with it.",
+        ApiClientState.Refused => "Warcraft Logs refused the saved client. Enter it again, or Test once it is fixed.",
+        ApiClientState.Unreadable => "The saved client cannot be read by this Windows user. Enter it again.",
+        ApiClientState.NotDeleted => "The client is not used, but its file (warcraftlogs-client.bin, in the app's data folder) could not be deleted. Remove tries again, or delete the file yourself.",
+        _ => "No client.",
+    };
+
+    /// <summary>Where the client stands, under its buttons.</summary>
+    public static string BlizzardState(ApiClientState state) => state switch
+    {
+        ApiClientState.Saved => "A client is saved. Test asks Battle.net for a token with it.",
+        ApiClientState.Refused => "Battle.net refused the saved client. The armory carries on without it; enter it again, or Test once it is fixed.",
+        ApiClientState.Unreadable => "The saved client cannot be read by this Windows user. Enter it again.",
+        ApiClientState.NotDeleted => "The client is not used, but its file (blizzard-client.bin, in the app's data folder) could not be deleted. Remove tries again, or delete the file yourself.",
         _ => "No client: the armory works without one.",
     };
 
