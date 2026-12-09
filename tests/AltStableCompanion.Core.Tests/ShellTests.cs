@@ -176,7 +176,12 @@ public class PassTextTests
         // The balloon: written and refused say so; a cancel is the player's own doing.
         Assert.Equal(("Portrait enhanced: Kaleid Sumner", "If WoW is open, /reload to see it."), PassText.EnhanceBalloon(new EnhanceResult(T0, "Kaleid Sumner", "written"), restartOwed: false));
         Assert.Equal(("Morphisto Ruskador: enhancement refused - transparent border", "This combination is not tried again. See the list."), PassText.EnhanceBalloon(refused, restartOwed: false));
-        Assert.Contains("failed - codex exited with 1", PassText.EnhanceBalloon(refused with { Outcome = "failed: codex exited with 1" }, restartOwed: false)!.Value.Title);
+        const string error = "ERROR: The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account.";
+        Assert.Equal(("Morphisto Ruskador: enhancement failed", error), PassText.EnhanceBalloon(refused with { Outcome = "failed: " + error }, restartOwed: false));
+        // #102: a failure that was the account's turned it off, and both say so.
+        var off = refused with { Outcome = "failed: " + error, TurnedOff = true };
+        Assert.Equal(("Portrait enhancement turned off", error), PassText.EnhanceBalloon(off, restartOwed: false));
+        Assert.Equal("Last: Morphisto Ruskador failed - " + error + ", today 01:03:38. " + PassText.EnhanceTurnedOff, PassText.EnhanceStatus(new ShellState(LastEnhanceResult: off), T0));
         Assert.Null(PassText.EnhanceBalloon(refused with { Outcome = "cancelled: the app is stopping" }, restartOwed: true));
         var row = new PortraitRow("Kaleid Sumner", "Player-1-AAAA", "kaleid-sumner.tga", PortraitSource.ByGuid, T0, T0, CaptureOutcome.Converted, null, EnhanceNote: "enhanced (wow-like); realistic enhancing", Enhancing: true);
         Assert.Equal("Enhancing", PassText.RowState(row));

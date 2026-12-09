@@ -32,6 +32,9 @@ public sealed record EnhanceResult(DateTime At, string Name, string Outcome)
     public bool Written => Outcome == Attempt.Written;
     public bool Cancelled => Outcome.StartsWith(Attempt.Cancelled, StringComparison.Ordinal);
 
+    /// <summary>The failure was the account's, and turned enhancement off (#102).</summary>
+    public bool TurnedOff { get; init; }
+
     /// <summary>"refused - transparent border", "failed - codex exited with 1", "written", "cancelled".</summary>
     public string Words
     {
@@ -687,6 +690,8 @@ public static class PassText
     {
         if (r.Cancelled) return null;
         if (r.Written) return ($"Portrait enhanced: {r.Name}", restartOwed ? RestartOrReloadToSee(1) : ReloadToSee(1));
+        if (r.Outcome.StartsWith(Attempt.Failed + ": ", StringComparison.Ordinal))
+            return (r.TurnedOff ? EnhanceTurnedOffTitle : $"{r.Name}: enhancement failed", r.Outcome[(Attempt.Failed.Length + 2)..]);
         return ($"{r.Name}: enhancement {r.Words}", "This combination is not tried again. See the list.");
     }
 
@@ -698,8 +703,14 @@ public static class PassText
     {
         if (s.Enhancing is { } who) return $"Enhancing {who}…";
         if (s.LastEnhanceResult is not { } last) return null;
-        return $"Last: {last.Name} {last.Words}, {Time(last.At, today)}.";
+        var line = $"Last: {last.Name} {last.Words}, {Time(last.At, today)}.";
+        return last.TurnedOff ? line + " " + EnhanceTurnedOff : line;
     }
+
+    public const string EnhanceTurnedOffTitle = "Portrait enhancement turned off";
+
+    /// <summary>After a failure that was the account's: why it is off, and what turning it back on does.</summary>
+    public const string EnhanceTurnedOff = "Enhancement was turned off, since every character would fail the same way. Turn it back on once this is fixed: these characters are tried again.";
 
     /// <summary>
     /// The balloon for a pass, or null when it wrote nothing. Rejections and failures never

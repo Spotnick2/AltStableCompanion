@@ -79,6 +79,8 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private bool _enhance;
     private string _enhanceMinLevel = "10";
     private string _enhanceStyle = EnhanceStyles.WowLike;
+    private string _enhanceModel = Settings.DefaultEnhanceModel;
+    private string _enhanceModelInput = Settings.DefaultEnhanceModel;
     private string? _codexStatus;
     private bool _rosterCapable;
     private bool _codexProbed;
@@ -139,6 +141,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         RemakeEnhanced = new Command(controller.RemakeEnhanced);
         StartEnhance = new Command(TurnOn);
         CancelEnhance = new Command(BackOut);
+        ApplyEnhanceModel = new Command(() => Apply(Settings.NormalizeEnhanceModel(EnhanceModelInput))) { Enabled = false };
         Resume = new Command(() => controller.SetPaused(false));
         StartWatching = new Command(controller.StartWatching);
         AnswerArmoryYes = new Command(() => controller.SetArmory(true));
@@ -649,7 +652,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
             if (_confirmEnhance) { BackOut(); return; }
             _enhance = false;
             Raise(nameof(Enhance));
-            Apply();
+            Apply(turnOff: true);
         }
     }
 
@@ -806,6 +809,19 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsRealistic { get => _enhanceStyle == EnhanceStyles.Realistic; set { if (value) SetStyle(EnhanceStyles.Realistic); } }
     public bool IsCartoonish { get => _enhanceStyle == EnhanceStyles.Cartoonish; set { if (value) SetStyle(EnhanceStyles.Cartoonish); } }
 
+    public Command ApplyEnhanceModel { get; }
+
+    public string EnhanceModelInput
+    {
+        get => _enhanceModelInput;
+        set
+        {
+            Set(ref _enhanceModelInput, value);
+            var model = Settings.NormalizeEnhanceModel(value);
+            ApplyEnhanceModel.Enabled = model != _enhanceModel && CodexImageGen.IsModelName(model);
+        }
+    }
+
     private void SetStyle(string style)
     {
         if (_enhanceStyle == style) return;
@@ -815,13 +831,16 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
 
     private int Level() => int.TryParse(_enhanceMinLevel.Trim(), out var l) && l >= 1 ? l : Settings.DefaultEnhanceMinLevel;
 
-    private void Apply()
+    // Off only when the box was unticked. Otherwise on or off stays as Core has it: _enhance may
+    // be stale (Core turns it off after a failure of the account's), and a level, style or
+    // model change must never turn it back on - only the count's Make does that (#102).
+    private void Apply(string? model = null, bool turnOff = false)
     {
         // A press waiting behind a pass was for the settings as they were.
         if (_turningOn) _controller.WithdrawEnhance(_press);
-        _controller.SetEnhance(_enhance, Level(), _enhanceStyle);
-        // The level or the style changed while the question is open: the count is of another
-        // batch now.
+        if (turnOff) _controller.SetEnhance(false, Level(), _enhanceStyle, model);
+        else _controller.SetEnhanceOptions(Level(), _enhanceStyle, model);
+        // A settings change while the question is open means another batch.
         if (_confirmEnhance) CountPictures();
     }
 
@@ -1092,6 +1111,11 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         {
             _enhanceStyle = now.EnhanceStyle;
             Raise(nameof(IsWowLike)); Raise(nameof(IsRealistic)); Raise(nameof(IsCartoonish));
+        }
+        if (_enhanceModel != now.EnhanceModel)
+        {
+            _enhanceModel = now.EnhanceModel;
+            EnhanceModelInput = now.EnhanceModel;
         }
         _codexStatus = now.CodexStatus;
         _codexProbed = now.CodexProbed;

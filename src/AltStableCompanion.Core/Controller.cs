@@ -44,6 +44,8 @@ public sealed record Snapshot(
     /// <summary>Characters AltStable no longer has are left out of the list (#77).</summary>
     bool HideGone = false)
 {
+    public string EnhanceModel { get; init; } = Settings.DefaultEnhanceModel;
+
     /// <summary>The Google Sheet export (#82): connected or not, and what the last export came to.</summary>
     public SheetState Sheets { get; init; } = new();
 }
@@ -160,6 +162,7 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
                 Enhance = _settings.Enhance,
                 EnhanceMinLevel = _settings.EnhanceMinLevel,
                 EnhanceStyle = _settings.EnhanceStyle,
+                EnhanceModel = _settings.EnhanceModel,
                 CheckUpdatesOnOpen = _settings.CheckUpdatesOnOpen,
                 Armory = _settings.Armory,
                 ArmorySd = _settings.ArmorySd,

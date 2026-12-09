@@ -15,6 +15,12 @@ public sealed record CodexJob(string Prompt, string ReferencePng, string Model, 
 public sealed record CodexResult(byte[]? Png, string? Failure, string Detail)
 {
     public bool Ok => Png is not null;
+
+    /// <summary>
+    /// The failure is the account's, not this picture's (#102): Codex refused the model for
+    /// it, or has no image tool on its plan. Every other character would fail the same way.
+    /// </summary>
+    public bool Account { get; init; }
 }
 
 /// <summary>
@@ -115,7 +121,7 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
     /// <summary>The arguments, as words: what a test can assert on, and what the shell gets.</summary>
     public static IReadOnlyList<string> Arguments(CodexJob job, string jobDir, string verdict)
     {
-        if (!Token().IsMatch(job.Model)) throw new ArgumentException("a model name is letters, digits, dots and dashes", nameof(job));
+        if (!IsModelName(job.Model)) throw new ArgumentException("a model name starts with a letter or number and uses only letters, numbers, dots and dashes", nameof(job));
         if (!Token().IsMatch(job.Effort)) throw new ArgumentException("an effort is letters, digits, dots and dashes", nameof(job));
         return
         [
@@ -146,11 +152,13 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
         timeout.CancelAfter(job.Timeout);
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
+        string? stdoutError = null;
+        string? stderrError = null;
         int exit;
         using (var p = new Process { StartInfo = StartInfo(Executable, args, jobDir, CodexHome) })
         {
-            p.OutputDataReceived += (_, e) => Append(stdout, e.Data);
-            p.ErrorDataReceived += (_, e) => Append(stderr, e.Data);
+            p.OutputDataReceived += (_, e) => Append(stdout, e.Data, ref stdoutError);
+            p.ErrorDataReceived += (_, e) => Append(stderr, e.Data, ref stderrError);
             try
             {
                 p.Start();
@@ -182,38 +190,82 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
             }
             exit = p.ExitCode;
         }
-        if (exit != 0) return new CodexResult(null, $"codex exited with {exit}", Tail(stdout, stderr));
+        var detail = Tail(stdout, stderr);
+        if (exit != 0)
+        {
+            var error = stderrError ?? stdoutError;
+            if (error is null) return new CodexResult(null, $"codex exited with {exit}", detail);
+            // Measured in #102 (a player's log): the account may not use the model. Every
+            // character would fail the same way, so the account is named, not the picture.
+            if (error.Contains("model is not supported when using Codex with a ChatGPT account", StringComparison.OrdinalIgnoreCase))
+                return new CodexResult(null, Fit(error, 160) + " " + ModelHint, detail) { Account = true };
+            return new CodexResult(null, Fit(error, 200), detail);
+        }
 
         // Attribution.
-        var reported = ReportedPath(verdict);
         var fresh = Snapshot().Except(before, StringComparer.OrdinalIgnoreCase).ToList();
+        if (fresh.Count == 0 && NoPictureAnswer(verdict) is { } answer) return answer with { Detail = detail };
         if (fresh.Count != 1)
         {
             return new CodexResult(null, fresh.Count == 0
                 ? "no new picture appeared in Codex's generated_images"
-                : $"{fresh.Count} new pictures appeared in Codex's generated_images; only one can be this character's", Tail(stdout, stderr));
+                : $"{fresh.Count} new pictures appeared in Codex's generated_images; only one can be this character's", detail);
         }
+        var reported = ReportedPath(verdict);
         var picture = fresh[0];
         if (reported is null || !SamePath(reported, picture))
         {
-            return new CodexResult(null, reported is null ? "the answer names no picture" : "the answer names a picture that is not the one that appeared", Tail(stdout, stderr));
+            return new CodexResult(null, reported is null ? "the answer names no picture" : "the answer names a picture that is not the one that appeared", detail);
         }
         byte[] bytes;
         try
         {
             var length = new FileInfo(picture).Length;
-            if (length > PngCodec.MaxEncodedBytes) return new CodexResult(null, $"the picture is {length / (1024 * 1024)} MB; the most this app reads is {PngCodec.MaxEncodedBytes / (1024 * 1024)} MB", Tail(stdout, stderr));
+            if (length > PngCodec.MaxEncodedBytes) return new CodexResult(null, $"the picture is {length / (1024 * 1024)} MB; the most this app reads is {PngCodec.MaxEncodedBytes / (1024 * 1024)} MB", detail);
             bytes = File.ReadAllBytes(picture);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new CodexResult(null, "the picture could not be read: " + ex.Message, Tail(stdout, stderr));
+            return new CodexResult(null, "the picture could not be read: " + ex.Message, detail);
         }
         if (bytes.Length < 8 || bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47)
         {
-            return new CodexResult(null, "the picture is not a PNG", Tail(stdout, stderr));
+            return new CodexResult(null, "the picture is not a PNG", detail);
         }
-        return new CodexResult(bytes, null, Tail(stdout, stderr));
+        return new CodexResult(bytes, null, detail);
+    }
+
+    public const string ModelHint = "Update the Codex CLI, or enter a model from its /model menu in Settings.";
+    public const string FreePlanHint = "The ChatGPT Free plan does not include Codex image generation.";
+
+    // The reasons go into a balloon, which Windows cuts at 255 characters: each one, its
+    // prefix and its hint included, stays under that.
+    private static string Fit(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
+
+    /// <summary>
+    /// No picture appeared, and Codex's final answer - the verdict, which holds neither the
+    /// echoed prompt nor the progress - says why, in its own words: that answer is the reason.
+    /// An answer that reports a path is an attribution failure instead, and an empty or
+    /// missing one says nothing: null for both. An answer saying the image tool is not there
+    /// (#102: the reporter was on ChatGPT Free) is the account's, not the picture's.
+    /// </summary>
+    private static CodexResult? NoPictureAnswer(string verdict)
+    {
+        string text;
+        try
+        {
+            if (!File.Exists(verdict)) return null;
+            text = Whitespace().Replace(File.ReadAllText(verdict), " ").Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        if (text.Length == 0 || text.Contains(ArtifactPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var reason = "Codex made no picture: " + Fit(text, 160);
+        return ImageToolUnavailable().IsMatch(text)
+            ? new CodexResult(null, reason + " " + FreePlanHint, "") { Account = true }
+            : new CodexResult(null, reason, "");
     }
 
     // Every PNG under generated_images, by full path. A folder that is not there yet is empty.
@@ -310,9 +362,13 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
     /// <summary>The child's environment variable holding word <paramref name="i"/> of the line.</summary>
     public static string Variable(int i) => "ALTSTABLE_ARG" + i;
 
-    private static void Append(StringBuilder sb, string? line)
+    private static void Append(StringBuilder sb, string? line, ref string? lastError)
     {
         if (line is null) return;
+        // Remember the last CLI error even if later output pushes it out of the log tail.
+        var trimmed = line.Trim();
+        if (trimmed.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase) && trimmed.Length > "ERROR:".Length)
+            lastError = trimmed;
         lock (sb)
         {
             sb.AppendLine(line);
@@ -344,6 +400,15 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
         return start >= 0 && start < max / 3 ? tail[(start + 1)..] : "…" + tail;
     }
 
-    [GeneratedRegex(@"^[a-z0-9.-]+\z", RegexOptions.IgnoreCase)]
+    public static bool IsModelName(string value) => value.Length > 0 && char.IsAsciiLetterOrDigit(value[0]) && Token().IsMatch(value);
+
+    [GeneratedRegex(@"^[A-Za-z0-9.-]+\z")]
     private static partial Regex Token();
+
+    // The reporter's answer: "the built-in image generation tool isn’t available in this session".
+    [GeneratedRegex(@"\bimage generation(?: tool)? (?:is (?:not available|unavailable)|isn['’]t available)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ImageToolUnavailable();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
 }

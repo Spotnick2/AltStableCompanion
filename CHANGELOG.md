@@ -6,6 +6,19 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+### Added
+
+- **Enhanced portraits, Codex model:** Settings takes a model from Codex's `/model` menu, for
+  an account that may not use the default. An empty field is the default.
+
+### Fixed
+
+- **Enhanced portraits, failures:** a failure gives Codex's own reason (its `ERROR:` line, or
+  its answer when no picture came) instead of "codex exited with 1" or "no new picture
+  appeared". When the reason is the account's (Codex refuses the model, or has no image
+  tool, as on the ChatGPT Free plan), enhancement turns itself off rather than failing every
+  character one after the other, and turning it back on tries those characters again.
+
 ## [1.4.0]
 
 Two PCs, one sheet: the PC you played on less recently no longer writes over the other's characters.
