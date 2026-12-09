@@ -23,6 +23,15 @@ public class CodexImageGenTests
             $Args = @($args)
             $here = Split-Path -Parent $MyInvocation.MyCommand.Path
             $behaviour = (Get-Content -LiteralPath (Join-Path $here 'behaviour.txt') -Raw).Trim()
+            if ($Args -contains 'debug') {
+                Set-Content -LiteralPath (Join-Path $here 'seen.txt') -Value ($Args -join "`n") -NoNewline
+                if ($behaviour -eq 'fail') { Write-Output '{"models":[{"slug":"x-1","visibility":"list"}]}'; exit 3 }   # a list, but a failed run
+                if ($behaviour -eq 'garbage') { Write-Output 'not json'; exit 0 }
+                Write-Output ('{"models":[{"slug":"gpt-6.2-astra","visibility":"list","input_modalities":["text","image"],"base_instructions":"' + ('x' * 300000) + '"},' +
+                    '{"slug":"gpt-reserve","visibility":"hide","input_modalities":["text","image"]},{"slug":"gpt-text","visibility":"list","input_modalities":["text"]},' +
+                    '{"slug":"gpt-6-luna","visibility":"list","input_modalities":["text","image"]}]}')
+                exit 0
+            }
             if ($Args -contains 'login') { if ($behaviour -eq 'fail') { exit 3 }; Write-Output 'Logged in using ChatGPT'; exit 0 }
             if ($behaviour -eq 'earlyexit') { [Console]::Error.WriteLine('left early'); exit 3 }
             [Console]::InputEncoding = [Text.Encoding]::UTF8
@@ -105,6 +114,46 @@ public class CodexImageGenTests
         Assert.Null(await CodexImageGen.LoginStatusAsync(exe, CancellationToken.None));
         // Codex's own folder is left as it was found, picture included.
         Assert.Single(Directory.GetFiles(Path.Combine(home, "generated_images"), "*.png", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task The_accounts_models_come_from_codex_debug_models_and_a_failure_is_no_list()
+    {
+        // #105: the account's own catalog, not the bundled one; a big answer (the real one is
+        // 830 KB) drained whole; the hidden and the text-only ones left out.
+        using var t = new TempInstall();
+        var (exe, _, control, seen) = Shim(t);
+        File.WriteAllText(control, "one");
+        Assert.Equal(["gpt-6.2-astra", "gpt-6-luna"], await CodexImageGen.ListModelsAsync(exe, CancellationToken.None));
+        Assert.Equal("--\ndebug\nmodels", File.ReadAllText(seen));   // the shim's "--", then exactly these: no --bundled
+        File.WriteAllText(control, "fail");
+        Assert.Null(await CodexImageGen.ListModelsAsync(exe, CancellationToken.None));
+        File.WriteAllText(control, "garbage");
+        Assert.Null(await CodexImageGen.ListModelsAsync(exe, CancellationToken.None));
+    }
+
+    [Fact]
+    public void Only_the_models_the_model_menu_shows_that_take_a_picture_are_offered()
+    {
+        Assert.Equal(["a-1", "c-3", "d-4"], CodexImageGen.ParseModels("""
+            {"models": [
+              {"slug": "a-1", "visibility": "list", "input_modalities": ["text", "image"]},
+              {"slug": "b-2", "visibility": "hide", "input_modalities": ["text", "image"]},
+              {"slug": "c-3", "visibility": "list"},
+              {"slug": "d-4", "visibility": "list", "input_modalities": ["image"]},
+              {"slug": "e-5", "visibility": "list", "input_modalities": ["text"]},
+              {"slug": "--help", "visibility": "list"},
+              {"slug": "a-1", "visibility": "list"},
+              {"visibility": "list"},
+              {"slug": 7, "visibility": "list"},
+              "not a model"
+            ]}
+            """));
+        Assert.Equal([], CodexImageGen.ParseModels("""{"models": []}"""));
+        Assert.Null(CodexImageGen.ParseModels("""{"other": []}"""));
+        Assert.Null(CodexImageGen.ParseModels("""[]"""));
+        Assert.Null(CodexImageGen.ParseModels("not json"));
+        Assert.Null(CodexImageGen.ParseModels(""));
     }
 
     [Theory]
@@ -246,6 +295,8 @@ public class EnhanceWorkerTests
         public string? Failure;
         public bool Account;                           // the failure is the account's (#102)
         public string? FailOnlyFor;                    // the failure is this model's only; others make a picture
+        public IReadOnlyList<string>? Models = ["gpt-6.2-astra", "gpt-6-luna"];
+        public int ModelCalls;
         public TaskCompletionSource<bool>? Hold;
         public bool FinishAnyway;                      // a cancellation arrives too late: the picture comes back
         public string? Status = "Logged in using ChatGPT";
@@ -271,6 +322,10 @@ public class EnhanceWorkerTests
         {
             if (ProbeHold is { } probe) await probe.Task;
             return Status;
+        }, _ =>
+        {
+            Interlocked.Increment(ref ModelCalls);
+            return Task.FromResult(Models);
         });
 
         /// <summary>Set before the start: Codex is not looked for until it is released.</summary>
@@ -328,6 +383,42 @@ public class EnhanceWorkerTests
         Until(() => c.Current.Shell.EnhanceHeld is { Count: 1 }, "the finished picture is offered for a remake");
         Assert.Equal(Settings.DefaultEnhanceModel, Settings.Load(Data(t)).EnhanceModel);
         Assert.Equal(2, fake.Calls);
+    }
+
+    [Fact]
+    public void The_accounts_models_are_read_while_enhancing_or_when_the_list_is_opened_and_never_otherwise()
+    {
+        // #105: a refresh may reach OpenAI. Off, nobody asked: not read until the list opens.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var fake = new Fake();
+        using (var c = Started(t, fake, enhance: false))
+        {
+            Until(() => c.Current.CodexProbed, "Codex looked for");
+            Settle();
+            Assert.Equal(0, fake.ModelCalls);
+            Assert.Null(c.Current.CodexModels);
+            c.ListCodexModels();
+            Until(() => c.Current.CodexModels is not null, "the models, once asked");
+            Assert.Equal(["gpt-6.2-astra", "gpt-6-luna"], c.Current.CodexModels);
+            Assert.Equal(0, fake.Calls);
+        }
+        using (var on = Started(t, new Fake(), enhance: true))
+        {
+            Until(() => on.Current.CodexModels is not null, "the models, while enhancing");
+            Assert.Equal(["gpt-6.2-astra", "gpt-6-luna"], on.Current.CodexModels);
+        }
+        // Codex not signed in: nothing to ask it.
+        var signedOut = new Fake { Status = null };
+        using (var c = Started(t, signedOut, enhance: false))
+        {
+            Until(() => c.Current.CodexProbed, "Codex looked for");
+            c.ListCodexModels();
+            Settle();
+            Assert.Equal(0, signedOut.ModelCalls);
+            Assert.Null(c.Current.CodexModels);
+        }
     }
 
     [Fact]

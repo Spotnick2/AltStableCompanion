@@ -145,8 +145,11 @@ tool's quality. No OpenAI API key is used, needed or read.
 **Which account.** The ChatGPT Free plan does not include image generation
 ([Codex pricing](https://learn.chatgpt.com/docs/pricing#how-does-image-generation-count-toward-usage-limits)).
 If Codex refuses the model for your account, update the CLI
-(`npm install -g @openai/codex@latest`), or type a model from Codex's `/model` menu under
-**Codex model** in Settings and press **Apply model**. An empty field is the default. When
+(`npm install -g @openai/codex@latest`), or pick another model under **Codex model** in
+Settings and press **Apply model**. The list is the one Codex's `/model` menu shows your
+account (`codex debug models`), read while enhancing or when you open it; you can also type
+a model's name, and an empty field is the default. A model the list doesn't have gets a
+warning, since Codex may refuse it, but the app still tries it. When
 Codex says the model or its image tool is not available to your account, every character
 would fail the same way, so the app turns enhancement off and says why. Once that is fixed,
 turn it back on: the characters that failed that way are tried again.

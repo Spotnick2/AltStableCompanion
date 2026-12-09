@@ -8,7 +8,8 @@ namespace AltStableCompanion.Core;
 /// </summary>
 public sealed record EnhanceHooks(
     Func<CodexJob, string, CancellationToken, Task<CodexResult>> Generate,
-    Func<CancellationToken, Task<string?>> CodexFound)
+    Func<CancellationToken, Task<string?>> CodexFound,
+    Func<CancellationToken, Task<IReadOnlyList<string>?>>? CodexModels = null)
 {
     /// <summary>
     /// The real thing: the CLI on PATH, its own home, its login status - looked for at each
@@ -18,7 +19,8 @@ public sealed record EnhanceHooks(
         (job, dir, ct) => CodexImageGen.Find() is { } exe
             ? new CodexImageGen(exe, CodexImageGen.DefaultHome()).GenerateAsync(job, dir, ct)
             : Task.FromResult(new CodexResult(null, "codex is not on PATH", "")),
-        async ct => CodexImageGen.Find() is { } exe ? await CodexImageGen.LoginStatusAsync(exe, ct) ?? "installed" : null);
+        async ct => CodexImageGen.Find() is { } exe ? await CodexImageGen.LoginStatusAsync(exe, ct) ?? "installed" : null,
+        async ct => CodexImageGen.Find() is { } exe ? await CodexImageGen.ListModelsAsync(exe, ct) : null);
 }
 
 /// <summary>
@@ -52,7 +54,10 @@ public sealed partial class Controller
     private bool _codexProbed;
     private DateTime _codexProbedAt;                         // UTC; looked for again after ProbeAgain, or when asked
     private bool _reprobeCodex;
-    private int _sweptGeneration = -1;                       // the install whose open records were closed
+    // #105: the window asked for the account's models (the player opened the list). Read
+    // otherwise only while enhancing: a refresh may reach OpenAI, and nobody asked for that.
+    private bool _listModelsAsked;
+    private int _sweptGeneration = -1;                      // the install whose open records were closed
     private string? _enhanceRefused;                         // why nobody is eligible right now, logged once
     // The pictures the player asked for again: the SIGNATURES that were held at the click - a
     // character, a capture, a combination - and nothing else. Kept in the data dir, so a batch
@@ -134,7 +139,7 @@ public sealed partial class Controller
             {
                 await _enhanceWake.WaitAsync();
                 lock (_gate) { if (_stopping) return; }
-                await ProbeCodexAsync();
+                await ListCodexModelsAsync(await ProbeCodexAsync());
                 _batch = null;   // a wake looks at everyone again; the launches of one wake share that look
                 while (true)
                 {
@@ -181,7 +186,8 @@ public sealed partial class Controller
 
     // Once at the start, so the window is right before the box is ticked; then, while
     // enhancing, when the window asked (the setting changed) or after a while.
-    private async Task ProbeCodexAsync()
+    // True when it looked.
+    private async Task<bool> ProbeCodexAsync()
     {
         bool probe;
         lock (_gate)
@@ -189,7 +195,7 @@ public sealed partial class Controller
             probe = !_codexProbed || (_settings.Enhance && (_reprobeCodex || DateTime.UtcNow - _codexProbedAt > ProbeAgain));
             _reprobeCodex = false;
         }
-        if (!probe) return;
+        if (!probe) return false;
         var status = await _enhance!.CodexFound(CancellationToken.None);
         lock (_gate)
         {
@@ -198,6 +204,42 @@ public sealed partial class Controller
             _codexStatus = status;
             _current = _current with { CodexStatus = status, CodexProbed = true };
         }
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// The window opened the model list (#105): the account's models are read on the next wake.
+    /// </summary>
+    public void ListCodexModels()
+    {
+        lock (_gate) _listModelsAsked = true;
+        WakeEnhancer();
+    }
+
+    // The account's models, with Codex signed in: when the window asked, and with each look
+    // for Codex while enhancing. Never while it is off and nobody asked - a refresh may reach
+    // OpenAI. A failure is no list: the window's field is then a plain box.
+    private async Task ListCodexModelsAsync(bool probed)
+    {
+        bool list;
+        lock (_gate)
+        {
+            list = _enhance?.CodexModels is not null && _codexStatus is not null && (_listModelsAsked || (probed && _settings.Enhance));
+            _listModelsAsked = false;
+        }
+        if (!list) return;
+        IReadOnlyList<string>? models;
+        try
+        {
+            models = await _enhance!.CodexModels!(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _log?.Write($"enhance: Codex's models could not be listed: {ex.Message}");
+            models = null;
+        }
+        lock (_gate) _current = _current with { CodexModels = models };
         Changed?.Invoke();
     }
 

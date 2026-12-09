@@ -46,6 +46,9 @@ public sealed record Snapshot(
 {
     public string EnhanceModel { get; init; } = Settings.DefaultEnhanceModel;
 
+    /// <summary>The models Codex offers the signed-in account (#105), or null when not read or not readable.</summary>
+    public IReadOnlyList<string>? CodexModels { get; init; }
+
     /// <summary>The Google Sheet export (#82): connected or not, and what the last export came to.</summary>
     public SheetState Sheets { get; init; } = new();
 }

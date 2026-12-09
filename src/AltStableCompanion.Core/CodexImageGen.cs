@@ -113,6 +113,82 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
 
     public static readonly TimeSpan LoginStatusTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The models the signed-in account is offered for this job, from <c>codex debug models</c>
+    /// (#105), in Codex's order; null when the command fails, times out or prints something this
+    /// cannot read. Measured on codex-cli 0.175.0: the account's own catalog, refreshed from
+    /// OpenAI and cached in <c>~\.codex\models_cache.json</c> (<c>--bundled</c> is the CLI's
+    /// shipped one, the same for everyone). <c>debug</c> is no stable interface: a list for
+    /// the player to pick from and a warning, never a reason to refuse a launch.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>?> ListModelsAsync(string executable, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(LoginStatusTimeout);
+        try
+        {
+            using var p = Process.Start(StartInfo(executable, ["debug", "models"], null, null));
+            if (p is null) return null;
+            try
+            {
+                p.StandardInput.Close();
+                var output = p.StandardOutput.ReadToEndAsync(timeout.Token);
+                var error = p.StandardError.ReadToEndAsync(timeout.Token);
+                await p.WaitForExitAsync(timeout.Token);
+                var json = await output;
+                await error;
+                return p.ExitCode == 0 ? ParseModels(json) : null;
+            }
+            catch (OperationCanceledException)
+            {
+                Kill(p);
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The slugs of <c>codex debug models</c>' output that a player may pick: shown in Codex's
+    /// own <c>/model</c> menu (<c>visibility</c> "list"; "hide" never is), taking an image (the
+    /// reference goes with <c>-i</c>; a model that does not say is kept), and a name
+    /// <see cref="Arguments"/> accepts. Null when it is not that JSON.
+    /// </summary>
+    public static IReadOnlyList<string>? ParseModels(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("models", out var models)
+                || models.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+            var slugs = new List<string>();
+            foreach (var m in models.EnumerateArray())
+            {
+                if (m.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                if (!Text(m, "slug", out var slug) || !IsModelName(slug)) continue;
+                if (!Text(m, "visibility", out var visibility) || visibility != "list") continue;
+                if (m.TryGetProperty("input_modalities", out var input) && input.ValueKind == System.Text.Json.JsonValueKind.Array
+                    && !input.EnumerateArray().Any(i => i.ValueKind == System.Text.Json.JsonValueKind.String && i.GetString() == "image")) continue;
+                if (!slugs.Contains(slug, StringComparer.Ordinal)) slugs.Add(slug);
+            }
+            return slugs;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+
+        static bool Text(System.Text.Json.JsonElement e, string name, out string value)
+        {
+            value = e.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString()! : "";
+            return value.Length > 0;
+        }
+    }
+
     private static void Kill(Process p)
     {
         try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }

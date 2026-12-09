@@ -81,6 +81,8 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private string _enhanceStyle = EnhanceStyles.WowLike;
     private string _enhanceModel = Settings.DefaultEnhanceModel;
     private string _enhanceModelInput = Settings.DefaultEnhanceModel;
+    private IReadOnlyList<string>? _codexModels;   // the account's, from Core (#105); null: not read
+    private bool _modelListOpen;
     private string? _codexStatus;
     private bool _rosterCapable;
     private bool _codexProbed;
@@ -811,6 +813,26 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
 
     public Command ApplyEnhanceModel { get; }
 
+    /// <summary>The models Codex offers the account (#105), to pick from; empty while unknown, and the box is then typed in.</summary>
+    public IReadOnlyList<string> CodexModels => _codexModels ?? [];
+
+    /// <summary>
+    /// The list opened: the account's models are read now (#105). Not before - a refresh may
+    /// reach OpenAI, and with enhancement off nobody asked for that until this.
+    /// </summary>
+    public bool ModelListOpen
+    {
+        get => _modelListOpen;
+        set
+        {
+            if (value && !_modelListOpen) _controller.ListCodexModels();
+            Set(ref _modelListOpen, value);
+        }
+    }
+
+    public string EnhanceModelWarning => PassText.ModelWarning(_enhanceModel, _codexModels) ?? "";
+    public bool HasEnhanceModelWarning => EnhanceModelWarning.Length > 0;
+
     public string EnhanceModelInput
     {
         get => _enhanceModelInput;
@@ -1117,6 +1139,13 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
             _enhanceModel = now.EnhanceModel;
             EnhanceModelInput = now.EnhanceModel;
         }
+        // Replaced only when it changed: a new list under the open box would reset what it shows.
+        if (!(_codexModels ?? []).SequenceEqual(now.CodexModels ?? []) || (_codexModels is null) != (now.CodexModels is null))
+        {
+            _codexModels = now.CodexModels;
+            Raise(nameof(CodexModels));
+        }
+        Raise(nameof(EnhanceModelWarning)); Raise(nameof(HasEnhanceModelWarning));
         _codexStatus = now.CodexStatus;
         _codexProbed = now.CodexProbed;
         _rosterCapable = shell.Install?.RosterDrawsEnhanced ?? false;

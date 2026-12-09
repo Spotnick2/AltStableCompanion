@@ -707,6 +707,15 @@ public static class PassText
         return last.TurnedOff ? line + " " + EnhanceTurnedOff : line;
     }
 
+    /// <summary>
+    /// The model in force, against the models Codex offers the account (#105): a warning when
+    /// it is not one of them, or null - also when the list is unknown or empty. A warning
+    /// only: the list comes from an undocumented command, and Codex itself has the last word.
+    /// </summary>
+    public static string? ModelWarning(string model, IReadOnlyList<string>? offered) =>
+        offered is { Count: > 0 } && !offered.Contains(model, StringComparer.Ordinal)
+            ? $"Codex does not list {model} for your account, and may refuse it." : null;
+
     public const string EnhanceTurnedOffTitle = "Portrait enhancement turned off";
 
     /// <summary>After a failure that was the account's: why it is off, and what turning it back on does.</summary>
