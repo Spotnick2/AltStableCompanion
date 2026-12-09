@@ -6,7 +6,7 @@ the memories of the AltStable addon's sessions, so the rules that matter are rep
 
 ## Where things stand
 
-- The app is AltStable#89's endgame. 1.4.0 is the current release (2026-12-05). 1.0.0
+- The app is AltStable#89's endgame. 1.5.0 is the current release (2026-12-09). 1.0.0
   (2026-11-04) was the first for Forever live; 1.1.0 made portraits as tall as the Char page
   draws them; 1.2.0 added portraits from the Forever armory's renders (#63); 1.2.1 fixed
   which of capture and render is the portrait; 1.2.5 cleans up characters AltStable no
@@ -16,7 +16,9 @@ the memories of the AltStable addon's sessions, so the rules that matter are rep
   compares a capture's drawn look (#94, AltStable 1.15.0) and stops pre-1.15.0 captures losing
   to the armory over a cloak or helm (#96); 1.4.0 makes the sheet two PCs' meeting point, a hidden Data
   tab each export merges first (#99: the rules are in `RosterMerge.cs`, the decisions in this
-  project's memory). Diagnostics, About, update checks and
+  project's memory); 1.5.0 (#102) gives Codex's own reason for a failed enhancement, a Codex
+  model in Settings, and turns enhancement off on a failure that is the account's (a refused
+  model, no image tool on ChatGPT Free) without using those characters up. Diagnostics, About, update checks and
   Codex-enhanced portraits shipped before that.
 - The armory (#63), in short:
   - Renders come from Blizzard's render CDN by GUID (US only, level 10+, the player's yes
