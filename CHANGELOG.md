@@ -6,6 +6,10 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+## [1.5.1]
+
+The Codex model in Settings is a list of the models Codex offers your account.
+
 ### Changed
 
 - **Enhanced portraits, Codex model:** the field in Settings is a list of the models Codex
