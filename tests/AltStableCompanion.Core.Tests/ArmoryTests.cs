@@ -188,6 +188,14 @@ public class ArmoryRuleTests
         Assert.Equal(t0.AddHours(12), Armory.HeldUntil(h, 12, t0.AddHours(1)));
         Assert.Null(Armory.HeldUntil(h, 12, t0.AddHours(12)));
         Assert.Equal(t0.AddHours(1), Armory.HeldUntil(h, 0, t0.AddMinutes(30)));   // no 0: at least an hour
+        // #102: a failure that was the account's is no anchor; the earlier attempt still is.
+        h.Begin(new Attempt { Signature = "account", Started = t0.AddDays(3), Source = Attempt.FromArmory });
+        h.End("account", Attempt.Failed + ": no image tool", t0.AddDays(3).AddMinutes(1), account: true);
+        Assert.Equal(t0.AddDays(7), Armory.HeldUntil(h, 7 * 24, t0.AddDays(4)));
+        var only = AttemptHistory.Load(dir, "Player-1-0000CCCC");
+        only.Begin(new Attempt { Signature = "account", Started = t0, Source = Attempt.FromArmory });
+        only.End("account", Attempt.Failed + ": no image tool", t0.AddMinutes(1), account: true);
+        Assert.Null(Armory.HeldUntil(only, 7 * 24, t0.AddHours(1)));
     }
 
     [Fact]

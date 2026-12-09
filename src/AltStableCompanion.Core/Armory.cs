@@ -275,11 +275,13 @@ public static class Armory
     /// <summary>
     /// When the character's automatic armory enhancements may run again: the last armory
     /// attempt (launched, whatever came of it, confirmed or not) plus the setting's hours. Null
-    /// when nothing holds it.
+    /// when nothing holds it. A failure that was the account's (#102) is no anchor: it turned
+    /// enhancement off, and turning it back on is meant to retry that portrait, as it does a
+    /// capture's. The daily limit still counts it - the turn was spent.
     /// </summary>
     public static DateTime? HeldUntil(AttemptHistory history, int hours, DateTime now)
     {
-        var last = history.Attempts.Where(a => a.Source == Attempt.FromArmory).Select(a => (DateTime?)a.Started).Max();
+        var last = history.Attempts.Where(a => a.Source == Attempt.FromArmory && a.Account != true).Select(a => (DateTime?)a.Started).Max();
         if (last is not { } anchor) return null;
         var until = anchor.AddHours(Math.Clamp(hours, MinRemakeHours, MaxRemakeHours));
         return now < until ? until : null;

@@ -652,7 +652,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
             if (_confirmEnhance) { BackOut(); return; }
             _enhance = false;
             Raise(nameof(Enhance));
-            Apply();
+            Apply(turnOff: true);
         }
     }
 
@@ -831,11 +831,15 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
 
     private int Level() => int.TryParse(_enhanceMinLevel.Trim(), out var l) && l >= 1 ? l : Settings.DefaultEnhanceMinLevel;
 
-    private void Apply(string? model = null)
+    // Off only when the box was unticked. Otherwise on or off stays as Core has it: _enhance may
+    // be stale (Core turns it off after a failure of the account's), and a level, style or
+    // model change must never turn it back on - only the count's Make does that (#102).
+    private void Apply(string? model = null, bool turnOff = false)
     {
         // A press waiting behind a pass was for the settings as they were.
         if (_turningOn) _controller.WithdrawEnhance(_press);
-        _controller.SetEnhance(_enhance, Level(), _enhanceStyle, model);
+        if (turnOff) _controller.SetEnhance(false, Level(), _enhanceStyle, model);
+        else _controller.SetEnhanceOptions(Level(), _enhanceStyle, model);
         // A settings change while the question is open means another batch.
         if (_confirmEnhance) CountPictures();
     }

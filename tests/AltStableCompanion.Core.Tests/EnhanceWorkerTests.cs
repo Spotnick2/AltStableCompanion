@@ -245,6 +245,7 @@ public class EnhanceWorkerTests
         public byte[]? Png = GoodPng();
         public string? Failure;
         public bool Account;                           // the failure is the account's (#102)
+        public string? FailOnlyFor;                    // the failure is this model's only; others make a picture
         public TaskCompletionSource<bool>? Hold;
         public bool FinishAnyway;                      // a cancellation arrives too late: the picture comes back
         public string? Status = "Logged in using ChatGPT";
@@ -264,7 +265,8 @@ public class EnhanceWorkerTests
                 try { await hold.Task; }
                 catch (OperationCanceledException) { if (!FinishAnyway) return new CodexResult(null, "cancelled", ""); }
             }
-            return Failure is { } f ? new CodexResult(null, f, "") { Account = Account } : new CodexResult(Png, null, "");
+            return Failure is { } f && (FailOnlyFor is null || FailOnlyFor == job.Model)
+                ? new CodexResult(null, f, "") { Account = Account } : new CodexResult(Png, null, "");
         }, async _ =>
         {
             if (ProbeHold is { } probe) await probe.Task;
@@ -1059,6 +1061,13 @@ public class EnhanceWorkerTests
         Assert.True(failed.Account);
         Assert.EndsWith(PassText.EnhanceTurnedOff, PassText.EnhanceStatus(c.Current.Shell, DateTime.Now));
 
+        // An option changed in the window, which may still think it on: it stays off.
+        c.SetEnhanceOptions(11, EnhanceStyles.WowLike);
+        Settle(1500);
+        Assert.False(c.Current.Enhance);
+        Assert.Equal(11, Settings.Load(Data(t)).EnhanceMinLevel);
+        Assert.Equal(1, fake.Calls);
+
         // Fixed (a plan with images): back on, and both are made - the failed one included.
         fake.Failure = null;
         fake.Account = false;
@@ -1073,6 +1082,34 @@ public class EnhanceWorkerTests
         Until(() => fake.Calls == 4 && c.Current.Shell.LastEnhanceResult is { Name: "Mortivar" }, "the third fails");
         Assert.True(c.Current.Enhance);
         Assert.False(c.Current.Shell.LastEnhanceResult!.TurnedOff);
+    }
+
+    [Fact]
+    public void A_refusal_of_the_old_model_after_another_was_applied_turns_nothing_off()
+    {
+        // #102: the old model's refusal comes back after the player applied a model the account
+        // may use. It is recorded, and it says nothing about the new model.
+        using var t = new TempInstall();
+        Roster(t, "1#1", "Kaleid Sumner", Guid1, T0);
+        CapableRoster(t);
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new Fake
+        {
+            Hold = hold, FinishAnyway = true, Account = true, FailOnlyFor = Settings.DefaultEnhanceModel,
+            Failure = "ERROR: The model is not supported when using Codex with a ChatGPT account.",
+        };
+        using var c = Started(t, fake);
+        Until(() => Volatile.Read(ref fake.Calls) == 1, "the default model launched");
+        fake.Hold = null;
+        c.SetEnhanceOptions(10, EnhanceStyles.WowLike, "gpt-6-luna");
+        var folder = new CutoutFolder(t.Install.CutoutAddonDir);
+        Until(() => fake.Calls == 2 && c.Current.Shell.Enhancing is null
+            && AttemptHistory.Load(folder.EnhancedDir, Guid1).Last?.Outcome == Attempt.Written, "the new model's picture");
+        Assert.True(c.Current.Enhance);
+        Assert.True(Settings.Load(Data(t)).Enhance);
+        var attempts = AttemptHistory.Load(folder.EnhancedDir, Guid1).Attempts;
+        Assert.Equal([true, null], attempts.Select(a => a.Account));
+        Assert.Equal([Settings.DefaultEnhanceModel, "gpt-6-luna"], attempts.Select(a => a.Model));
     }
 
     [Fact]

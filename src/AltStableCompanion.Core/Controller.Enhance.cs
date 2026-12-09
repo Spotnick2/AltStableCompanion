@@ -44,6 +44,9 @@ public sealed partial class Controller
     // The generation in flight, if any. Never disposed: whoever cancels it (the window, quit,
     // Browse) does so outside the gate, after the worker may have let go of it.
     private CancellationTokenSource? _jobCts;
+    // Under _gate: bumped by every change of the enhancement settings. A job knows the run it
+    // was prepared in, and a failure of the account's turns off only that run (#102).
+    private int _enhanceRun;
     private Task? _enhanceLoop;
     private string? _codexStatus;                            // null: not found; else how it is signed in
     private bool _codexProbed;
@@ -104,7 +107,7 @@ public sealed partial class Controller
     /// <summary>What one launch carries from its preparation to its publication.</summary>
     private sealed record EnhanceJob(string Guid, string Base, string Name, string Signature, string SourceHash,
         CutoutMeta PrimaryMeta, string Style, string Dir, CodexJob Codex, int Generation, string InstallDir, string PrimaryPath,
-        string AccountsDir);
+        string AccountsDir, int Run);
 
     /// <summary>The worker is nudged: something that decides who is eligible changed.</summary>
     private void WakeEnhancer()
@@ -212,10 +215,12 @@ public sealed partial class Controller
             string? codex;
             bool sweep;
             ShellState shell;
+            int run;
             lock (_gate)
             {
                 if (_stopping || _current.Shell.Install is null) return Idle(null);
                 settings = _settings;
+                run = _enhanceRun;
                 shell = _current.Shell;
                 install = shell.Install!;
                 generation = _generation;
@@ -374,7 +379,7 @@ public sealed partial class Controller
                 Changed?.Invoke();
                 _log?.Write($"enhance: {c.Character.Name} ({c.FileBase}), {settings.EnhanceStyle}, {settings.EnhanceModel} {settings.EnhanceEffort}");
                 return new EnhanceJob(c.Guid, c.FileBase, c.Character.Name, signature, sourceHash, meta, settings.EnhanceStyle,
-                    dir, codexJob, generation, install.CutoutAddonDir, primary, install.AccountsDir);
+                    dir, codexJob, generation, install.CutoutAddonDir, primary, install.AccountsDir, run);
             }
             return Idle(null, keepHeld: true);
         }
@@ -767,21 +772,23 @@ public sealed partial class Controller
         }
         if (outcome == Attempt.Written) KeepOriginal(job, result.Png!);
         TryDeleteDir(job.Dir);
-        Ended(job, outcome, turnedOff: !result.Ok && result.Account && TurnOffForAccount());
+        Ended(job, outcome, turnedOff: !result.Ok && result.Account && TurnOffForAccount(job));
     }
 
     /// <summary>
     /// A failure that is the account's (#102: the model refused, no image tool on ChatGPT Free)
     /// would repeat for every character left, each one a Codex turn spent: enhancement is
     /// turned off, and says why. The attempt did not use its signature up, so turning it back
-    /// on - through the usual count - tries those characters again. False when it was off already.
+    /// on - through the usual count - tries those characters again. False when it was off
+    /// already, or when the settings changed since the job was prepared: a model refused just
+    /// before the player applied another says nothing about the new one.
     /// </summary>
-    private bool TurnOffForAccount()
+    private bool TurnOffForAccount(EnhanceJob job)
     {
         CancellationTokenSource? cancel;
         lock (_gate)
         {
-            if (!_settings.Enhance) return false;
+            if (!_settings.Enhance || job.Run != _enhanceRun) return false;
             cancel = ChangeEnhance(_settings with { Enhance = false });
         }
         _log?.Write("enhance: turned off - the failure is the account's, and every character would fail the same way");
@@ -975,15 +982,27 @@ public sealed partial class Controller
     }
 
     /// <summary>
-    /// The enhancement settings, from the window. Turning it off or changing the style or
-    /// model cancels the picture in flight. A null model keeps the current choice.
+    /// The enhancement settings. Turning it off or changing the style or model cancels the
+    /// picture in flight. A null model keeps the current choice. The window turns it on only
+    /// through <see cref="TurnOnEnhance"/>, after the count, and changes the options through
+    /// <see cref="SetEnhanceOptions"/>.
     /// </summary>
-    public void SetEnhance(bool on, int minLevel, string style, string? model = null)
+    public void SetEnhance(bool on, int minLevel, string style, string? model = null) => UpdateEnhance(on, minLevel, style, model);
+
+    /// <summary>
+    /// The level, the style or the model, from the window: on or off stays as it is NOW, under
+    /// the gate. The window's own idea of it may be stale - the enhancer turns it off on its
+    /// own after a failure of the account's (#102) - and an option change must never turn it
+    /// back on without the count.
+    /// </summary>
+    public void SetEnhanceOptions(int minLevel, string style, string? model = null) => UpdateEnhance(null, minLevel, style, model);
+
+    private void UpdateEnhance(bool? on, int minLevel, string style, string? model)
     {
         CancellationTokenSource? cancel;
         lock (_gate)
         {
-            var after = _settings with { Enhance = on, EnhanceMinLevel = minLevel, EnhanceStyle = style, EnhanceModel = model ?? _settings.EnhanceModel };
+            var after = _settings with { Enhance = on ?? _settings.Enhance, EnhanceMinLevel = minLevel, EnhanceStyle = style, EnhanceModel = model ?? _settings.EnhanceModel };
             if (model is not null && !CodexImageGen.IsModelName(after.EnhanceModel))
                 throw new ArgumentException("Invalid Codex model name.", nameof(model));
             if (_settings == after) return;
@@ -1003,6 +1022,7 @@ public sealed partial class Controller
             _jobCts = null;
         }
         _settings = after;
+        _enhanceRun++;
         Write();
         _reprobeCodex = after.Enhance;
         _batch = null;
