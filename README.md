@@ -149,7 +149,8 @@ If Codex refuses the model for your account, update the CLI
 Settings and press **Apply model**. The list is the one Codex's `/model` menu shows your
 account (`codex debug models`), read while enhancing or when you open it; you can also type
 a model's name, and an empty field is the default. A model the list doesn't have gets a
-warning, since Codex may refuse it, but the app still tries it. When
+warning, since Codex may refuse it, but the app still tries it. When Codex can't get your
+account's list (offline, or signed out), it offers its built-in one instead, with no warning. When
 Codex says the model or its image tool is not available to your account, every character
 would fail the same way, so the app turns enhancement off and says why. Once that is fixed,
 turn it back on: the characters that failed that way are tried again.

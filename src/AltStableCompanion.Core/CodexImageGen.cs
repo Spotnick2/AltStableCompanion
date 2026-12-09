@@ -12,6 +12,12 @@ public sealed record CodexJob(string Prompt, string ReferencePng, string Model, 
 /// reason for the attempt record; <see cref="Detail"/> is the tail of what Codex printed,
 /// for the log.
 /// </summary>
+/// <summary>
+/// The models Codex offers (#105). <see cref="Account"/>: the signed-in account's own catalog,
+/// not Codex's bundled fallback - only then may the window say a model is not offered.
+/// </summary>
+public sealed record CodexModelList(IReadOnlyList<string> Models, bool Account);
+
 public sealed record CodexResult(byte[]? Png, string? Failure, string Detail)
 {
     public bool Ok => Png is not null;
@@ -113,21 +119,35 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
 
     public static readonly TimeSpan LoginStatusTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>What <c>codex login status</c> stands for when it fails: on this PC, not signed in.</summary>
+    public const string InstalledNotSignedIn = "installed";
+
     /// <summary>
-    /// The models the signed-in account is offered for this job, from <c>codex debug models</c>
-    /// (#105), in Codex's order; null when the command fails, times out or prints something this
-    /// cannot read. Measured on codex-cli 0.175.0: the account's own catalog, refreshed from
-    /// OpenAI and cached in <c>~\.codex\models_cache.json</c> (<c>--bundled</c> is the CLI's
-    /// shipped one, the same for everyone). <c>debug</c> is no stable interface: a list for
-    /// the player to pick from and a warning, never a reason to refuse a launch.
+    /// The models Codex offers for this job (#105), in Codex's order, from <c>codex debug models</c>;
+    /// null when the command fails, times out or prints something this cannot read. Measured on
+    /// codex-cli 0.175.0: the account's own catalog, refreshed from OpenAI and cached in
+    /// <c>~\.codex\models_cache.json</c>. But when the refresh fails and no catalog of this
+    /// account is cached, Codex answers with its fallback - the bundled catalog, the one
+    /// <c>--bundled</c> prints - and still exits 0 (models-manager <c>models_for_entry</c>,
+    /// rust-v0.175.0). So the list is the account's (<see cref="CodexModelList.Account"/>) only
+    /// when it is not the bundled one; otherwise it is suggestions. <c>debug</c> is no stable
+    /// interface: a list to pick from and a warning, never a reason to refuse a launch.
     /// </summary>
-    public static async Task<IReadOnlyList<string>?> ListModelsAsync(string executable, CancellationToken ct)
+    public static async Task<CodexModelList?> ListModelsAsync(string executable, CancellationToken ct)
+    {
+        if (await DebugModelsAsync(executable, ["debug", "models"], ct) is not { } models) return null;
+        // Local, no refresh. A CLI that cannot say is no proof either way: suggestions.
+        var bundled = ct.IsCancellationRequested ? null : await DebugModelsAsync(executable, ["debug", "models", "--bundled"], ct);
+        return new CodexModelList(models, bundled is not null && !bundled.ToHashSet(StringComparer.Ordinal).SetEquals(models));
+    }
+
+    private static async Task<IReadOnlyList<string>?> DebugModelsAsync(string executable, IReadOnlyList<string> args, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(LoginStatusTimeout);
         try
         {
-            using var p = Process.Start(StartInfo(executable, ["debug", "models"], null, null));
+            using var p = Process.Start(StartInfo(executable, args, null, null));
             if (p is null) return null;
             try
             {

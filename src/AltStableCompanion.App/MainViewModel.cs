@@ -81,7 +81,8 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private string _enhanceStyle = EnhanceStyles.WowLike;
     private string _enhanceModel = Settings.DefaultEnhanceModel;
     private string _enhanceModelInput = Settings.DefaultEnhanceModel;
-    private IReadOnlyList<string>? _codexModels;   // the account's, from Core (#105); null: not read
+    private IReadOnlyList<string>? _codexModels;   // Codex's, from Core (#105); null: not read
+    private bool _codexModelsAccount;              // the account's own list, not Codex's bundled fallback
     private bool _modelListOpen;
     private string? _codexStatus;
     private bool _rosterCapable;
@@ -830,7 +831,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string EnhanceModelWarning => PassText.ModelWarning(_enhanceModel, _codexModels) ?? "";
+    public string EnhanceModelWarning => PassText.ModelWarning(_enhanceModel, _codexModels, _codexModelsAccount) ?? "";
     public bool HasEnhanceModelWarning => EnhanceModelWarning.Length > 0;
 
     public string EnhanceModelInput
@@ -1145,6 +1146,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
             _codexModels = now.CodexModels;
             Raise(nameof(CodexModels));
         }
+        _codexModelsAccount = now.CodexModelsAccount;
         Raise(nameof(EnhanceModelWarning)); Raise(nameof(HasEnhanceModelWarning));
         _codexStatus = now.CodexStatus;
         _codexProbed = now.CodexProbed;

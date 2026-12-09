@@ -213,7 +213,7 @@ public static class PassText
     /// </summary>
     public static string EnhanceExplanation(int minLevel, string? codexStatus)
     {
-        var signedIn = codexStatus is null || codexStatus == "installed" ? "the account the Codex CLI on this PC is signed in to"
+        var signedIn = codexStatus is null || codexStatus == CodexImageGen.InstalledNotSignedIn ? "the account the Codex CLI on this PC is signed in to"
             : $"the account the Codex CLI on this PC is signed in to ({codexStatus.Replace("Logged in using ", "")})";
         return $"When on, the Codex CLI on this PC is asked for a new picture of each character of level {minLevel} or more that has a portrait "
             + "and is not hidden - the existing ones too, all of them, when you turn this on. What is sent: the portrait's cropped image and "
@@ -709,11 +709,12 @@ public static class PassText
 
     /// <summary>
     /// The model in force, against the models Codex offers the account (#105): a warning when
-    /// it is not one of them, or null - also when the list is unknown or empty. A warning
-    /// only: the list comes from an undocumented command, and Codex itself has the last word.
+    /// it is not one of them, or null - also when the list is unknown or empty, or is Codex's
+    /// bundled fallback rather than the account's own (<paramref name="account"/> false). A
+    /// warning only: the list comes from an undocumented command, and Codex has the last word.
     /// </summary>
-    public static string? ModelWarning(string model, IReadOnlyList<string>? offered) =>
-        offered is { Count: > 0 } && !offered.Contains(model, StringComparer.Ordinal)
+    public static string? ModelWarning(string model, IReadOnlyList<string>? offered, bool account) =>
+        account && offered is { Count: > 0 } && !offered.Contains(model, StringComparer.Ordinal)
             ? $"Codex does not list {model} for your account, and may refuse it." : null;
 
     public const string EnhanceTurnedOffTitle = "Portrait enhancement turned off";
