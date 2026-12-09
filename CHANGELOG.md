@@ -6,6 +6,10 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+## [1.5.0]
+
+Enhanced portraits say why they failed, and stop when the reason is your ChatGPT account.
+
 ### Added
 
 - **Enhanced portraits, Codex model:** Settings takes a model from Codex's `/model` menu, for
