@@ -24,6 +24,8 @@ public class WarcraftLogsFetchTests
         public readonly List<JsonElement> Lookups = [];
         public readonly List<long> Asked = [];
         public HttpStatusCode RankingsCode = HttpStatusCode.OK;
+        public string? LookupAnswer;                                            // instead of the People's
+        public Action<string>? Before;                                          // "lookup <name>" or "rankings <id>", before answering: a test can hold it there
 
         public Wcl()
         {
@@ -41,11 +43,13 @@ public class WarcraftLogsFetchTests
             if (body.RootElement.GetProperty("query").GetString() == WarcraftLogsRankings.LookupQuery)
             {
                 lock (Lookups) Lookups.Add(vars);
+                Before?.Invoke("lookup " + vars.GetProperty("name").GetString());
                 var key = (vars.GetProperty("name").GetString()!, vars.GetProperty("slug").GetString()!, vars.GetProperty("region").GetString()!);
-                return FakeBattleNet.Json(FakeRankings.Lookup(People.TryGetValue(key, out var id) ? id : null, key.Item1));
+                return FakeBattleNet.Json(LookupAnswer ?? FakeRankings.Lookup(People.TryGetValue(key, out var id) ? id : null, key.Item1));
             }
             var asked = vars.GetProperty("id").GetInt64();
             lock (Asked) Asked.Add(asked);
+            Before?.Invoke("rankings " + asked);
             if (RankingsCode != HttpStatusCode.OK) return new HttpResponseMessage(RankingsCode);
             return FakeBattleNet.Json(Answers.TryGetValue(asked, out var a) ? a : """{"data":{"characterData":{"character":null},"worldData":{}}}""");
         }
@@ -80,7 +84,9 @@ public class WarcraftLogsFetchTests
 
     private static Dictionary<object, object?> Written(TempInstall t)
     {
-        var text = File.ReadAllText(new LogsFolder(t.Install.AddOnsDir).DataPath);
+        var path = new LogsFolder(t.Install.AddOnsDir).DataPath;
+        if (!File.Exists(path)) return [];                                      // no addon: nothing written for anyone
+        var text = File.ReadAllText(path);
         return (Dictionary<object, object?>)((Dictionary<object, object?>)LuaTableScanner.ReadGlobal(text, "AltStableLogsData", out _)!)["chars"]!;
     }
 
@@ -239,6 +245,160 @@ public class WarcraftLogsFetchTests
         Assert.False(c.LogsCacheForTest.Overrides.ContainsKey(Found));
         Assert.Equal(requests, wcl.Asked.Count + wcl.Lookups.Count);
         Assert.DoesNotContain("Borrowed Person", File.ReadAllText(WarcraftLogsCache.PathIn(Data(t))));
+    }
+
+    // Holds the fake's next request of that kind until released, and says when it got there.
+    private sealed class Hold : IDisposable
+    {
+        public readonly ManualResetEventSlim Reached = new(), Release = new();
+        public Hold(Wcl wcl, string kind)
+        {
+            var once = 0;
+            wcl.Before = k =>
+            {
+                if (k != kind || Interlocked.Exchange(ref once, 1) == 1) return;
+                Reached.Set();
+                Release.Wait(TimeSpan.FromSeconds(20));
+            };
+        }
+        public void Dispose() => Release.Set();
+    }
+
+    [Fact]
+    public async Task An_override_cleared_while_its_rankings_are_asked_for_stays_cleared()
+    {
+        using var t = new TempInstall();
+        Roster(t);
+        var wcl = new Wcl();
+        using var c = Started(t, wcl);
+        Assert.Null(c.SetLogsOverride(Found, "7002"));
+        using var hold = new Hold(wcl, "rankings 7002");
+        var fetch = c.FetchRankingsAsync();
+        Assert.True(hold.Reached.Wait(TimeSpan.FromSeconds(15)));
+        Assert.Null(c.ClearLogsOverride(Found));
+        hold.Release.Set();
+        await fetch;
+
+        Assert.False(c.LogsCacheForTest.Overrides.ContainsKey(Found));         // not made again from the answer
+        Assert.False(c.LogsCacheForTest.Entries.TryGetValue(Found, out var e) && e.Borrowed);
+        Assert.False(Written(t).TryGetValue(Found, out var w) && ((Dictionary<object, object?>)w!).ContainsKey("borrowed"));
+    }
+
+    [Fact]
+    public async Task An_override_replaced_while_the_old_one_is_looked_up_does_not_take_its_id()
+    {
+        using var t = new TempInstall();
+        Roster(t);
+        var wcl = new Wcl();
+        wcl.People[("Borrowed Person", "normal", "us")] = 7002;
+        using var c = Started(t, wcl);
+        Assert.Null(c.SetLogsOverride(Missing, "https://forever.warcraftlogs.com/character/us/normal/Borrowed%20Person"));
+        using var hold = new Hold(wcl, "lookup Borrowed Person");
+        var fetch = c.FetchRankingsAsync();
+        Assert.True(hold.Reached.Wait(TimeSpan.FromSeconds(15)));
+        Assert.Null(c.SetLogsOverride(Missing, "https://forever.warcraftlogs.com/character/us/normal/Another%20Person"));
+        hold.Release.Set();
+        await fetch;
+
+        var over = c.LogsCacheForTest.Overrides[Missing];
+        Assert.Equal("Another Person", over.Target.Name);
+        Assert.Null(over.WclId);                                                // the old one's 7002 not attached
+        Assert.DoesNotContain(7002L, wcl.Asked);
+        Assert.False(c.LogsCacheForTest.Entries.ContainsKey(Missing));
+    }
+
+    [Fact]
+    public async Task Another_character_found_drops_the_old_rankings_even_when_its_own_cannot_be_had()
+    {
+        using var t = new TempInstall();
+        Roster(t);
+        var wcl = new Wcl();
+        using var c = Started(t, wcl);
+        await c.FetchRankingsAsync();
+        Assert.True(Written(t).ContainsKey(Found));
+
+        Roster(t, portal: "EU");
+        wcl.People[("Aerin Testwood", "normal", "eu")] = 7003;
+        wcl.RankingsCode = HttpStatusCode.ServiceUnavailable;
+        await c.FetchRankingsAsync();
+        Assert.Equal(7003L, wcl.Asked[^1]);
+        Assert.True(c.Current.WarcraftLogsFetch.Problem);
+        Assert.False(Written(t).ContainsKey(Found));                            // 7001's are not 7003's
+    }
+
+    [Fact]
+    public async Task A_character_that_fails_or_comes_in_another_shape_keeps_what_was_kept()
+    {
+        using var t = new TempInstall();
+        Roster(t);
+        var wcl = new Wcl();
+        using var c = Started(t, wcl);
+        await c.FetchRankingsAsync();
+
+        foreach (var answer in new[]
+        {
+            """{"data":{"characterData":{"character":null},"worldData":{}},"errors":[{"message":"x","path":["characterData","character"]}]}""",
+            """{"data":{"characterData":null,"worldData":{}},"errors":[{"message":"x","path":["characterData"]}]}""",
+            """{"data":{"characterData":{"character":{"name":"Aerin Testwood"}},"worldData":{}}}""",
+        })
+        {
+            wcl.Answers[7001] = answer;
+            await c.FetchRankingsAsync();
+            Assert.True(c.Current.WarcraftLogsFetch.Problem, answer);
+            Assert.True(Written(t).ContainsKey(Found), answer);
+        }
+
+        // A lookup whose character failed is not a "no": the kept lookup and rankings stay.
+        Roster(t, portal: "EU");
+        foreach (var answer in new[]
+        {
+            """{"data":{"characterData":{"character":null}},"errors":[{"message":"x","path":["characterData","character"]}]}""",
+            """{"data":{"characterData":null},"errors":[{"message":"x","path":["characterData"]}]}""",
+            """{"data":{"characterData":{"character":{"name":"Aerin Testwood"}}}}""",
+        })
+        {
+            wcl.LookupAnswer = answer;
+            await c.FetchRankingsAsync();
+            Assert.True(c.Current.WarcraftLogsFetch.Problem, answer);
+            Assert.True(c.LogsCacheForTest.Lookups.ContainsKey(Found), answer);
+        }
+
+        // Only a plain null removes them.
+        wcl.LookupAnswer = null;
+        await c.FetchRankingsAsync();
+        Assert.False(c.LogsCacheForTest.Lookups.ContainsKey(Found));
+        Assert.False(Written(t).ContainsKey(Found));
+    }
+
+    [Fact]
+    public async Task A_write_that_fails_is_said_and_clear_can_be_pressed_again()
+    {
+        using var t = new TempInstall();
+        Roster(t);
+        var wcl = new Wcl();
+        using var c = Started(t, wcl);
+        Assert.Null(c.SetLogsOverride(Found, "7002"));
+        await c.FetchRankingsAsync();
+        var data = new LogsFolder(t.Install.AddOnsDir).DataPath;
+
+        using (new FileStream(data, FileMode.Open, FileAccess.Read, FileShare.Read))   // held: it cannot be replaced
+            Assert.Equal(PassText.LogsAddonNotWritten, c.ClearLogsOverride(Found));
+        Assert.True((bool)((Dictionary<object, object?>)Written(t)[Found]!)["borrowed"]!);   // the game still has them
+        Assert.Null(c.ClearLogsOverride(Found));                                // pressed again: written now
+        Assert.False(Written(t).ContainsKey(Found));
+
+        using (new FileStream(data, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            await c.FetchRankingsAsync();
+            Assert.True(c.Current.WarcraftLogsFetch.Problem);
+            Assert.Contains(PassText.LogsAddonNotWritten, c.Current.WarcraftLogsFetch.Note);
+        }
+        Assert.False(Written(t).ContainsKey(Found));
+
+        var cache = WarcraftLogsCache.PathIn(Data(t));
+        using (new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal(PassText.LogsCacheNotSaved, c.SetLogsOverride(Found, "7002"));
+        Assert.Null(c.SetLogsOverride(Found, "7002"));
     }
 
     [Fact]

@@ -129,6 +129,25 @@ public static class WarcraftLogsRankings
         return (id, Long(c, "canonicalID"), Text(c, "name"));
     }
 
+    /// <summary>
+    /// Whether the answer says plainly that there is no such character: <c>characterData.character</c>
+    /// is null. Only that removes what was kept; a character of another shape is not a "no".
+    /// </summary>
+    public static bool NoCharacter(JsonElement data) =>
+        data.TryGetProperty("characterData", out var cd) && cd.ValueKind == JsonValueKind.Object
+        && cd.TryGetProperty("character", out var c) && c.ValueKind == JsonValueKind.Null;
+
+    /// <summary>Whether a field error is on <paramref name="path"/> or anything under it.</summary>
+    public static bool Failed(IReadOnlySet<string>? fieldErrors, string path) =>
+        fieldErrors is not null && fieldErrors.Any(f => f == path || f.StartsWith(path + ".", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether the character itself failed: an error on <c>characterData</c> or its <c>character</c>,
+    /// not on a field under it. Its null is then a failure, not a "no" (Codex on #112).
+    /// </summary>
+    public static bool CharacterFailed(IReadOnlySet<string>? fieldErrors) =>
+        fieldErrors is not null && fieldErrors.Any(f => f is "characterData" or "characterData.character");
+
     /// <summary>A zone's name from a rankings answer's <c>worldData.n{zone}</c>, or null.</summary>
     public static string? ZoneName(JsonElement data, long zone) =>
         data.TryGetProperty("worldData", out var w) && w.ValueKind == JsonValueKind.Object
@@ -137,16 +156,19 @@ public static class WarcraftLogsRankings
 
     /// <summary>
     /// One role table from a rankings answer: <c>characterData.character.z{zone}{key}</c>. Not
-    /// answered when the field failed or is missing: the table there is kept.
+    /// answered when the field, or anything under it, failed, is missing, or is not the shape
+    /// measured: the table there is kept. "No kills" has to be said by every boss, each with an
+    /// encounter and a number of kills; a row that cannot say it keeps the table (Codex on #112).
     /// </summary>
     public static LogsTableAnswer Table(JsonElement data, long zone, string key, long fetched, IReadOnlySet<string>? fieldErrors)
     {
         var alias = string.Create(CultureInfo.InvariantCulture, $"z{zone}{key}");
-        if (fieldErrors?.Contains(alias) == true) return LogsTableAnswer.NotAnswered;
+        if (Failed(fieldErrors, "characterData.character." + alias)) return LogsTableAnswer.NotAnswered;
         if (!data.TryGetProperty("characterData", out var cd) || cd.ValueKind != JsonValueKind.Object
             || !cd.TryGetProperty("character", out var c) || c.ValueKind != JsonValueKind.Object
             || !c.TryGetProperty(alias, out var z) || z.ValueKind != JsonValueKind.Object
-            || !z.TryGetProperty("rankings", out var rankings) || rankings.ValueKind != JsonValueKind.Array)
+            || !z.TryGetProperty("rankings", out var rankings) || rankings.ValueKind != JsonValueKind.Array
+            || rankings.GetArrayLength() == 0)
         {
             return LogsTableAnswer.NotAnswered;
         }
@@ -154,8 +176,12 @@ public static class WarcraftLogsRankings
         foreach (var r in rankings.EnumerateArray())
         {
             if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("encounter", out var e) || e.ValueKind != JsonValueKind.Object
-                || Long(e, "id") is not { } id || Text(e, "name") is not { } name) continue;
-            var kills = (int)Math.Clamp(Long(r, "totalKills") ?? 0, 0, int.MaxValue);
+                || Long(e, "id") is not { } id || Text(e, "name") is not { } name
+                || Long(r, "totalKills") is not { } count || count < 0)
+            {
+                return LogsTableAnswer.NotAnswered;
+            }
+            var kills = (int)Math.Min(count, int.MaxValue);
             bosses.Add(kills == 0
                 ? new LogsBoss(id, name, 0)
                 : new LogsBoss(id, name, kills, Number(r, "rankPercent"), Number(r, "medianPercent"), Number(r, "bestAmount"),

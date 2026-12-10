@@ -31,7 +31,7 @@ internal static class FakeRankings
     /// <summary>A zoneRankings answer with these bosses.</summary>
     public static JsonObject Zone(long zone, params JsonObject[] bosses)
     {
-        var kills = bosses.Sum(b => (int)b["totalKills"]!);
+        var kills = bosses.Sum(b => b["totalKills"] is JsonValue v && v.TryGetValue<int>(out var k) ? k : 0);
         return new JsonObject
         {
             ["bestPerformanceAverage"] = kills > 0 ? 75.5 : null,
@@ -135,7 +135,7 @@ public class WarcraftLogsRankingsTests
             ("z3001dps", FakeRankings.Zone(3001, FakeRankings.Boss(90001, "Boss One", 2, 80.5, rank: "-"), FakeRankings.Boss(90002, "Boss Two", 0)))),
             failed: "z3001tank");
         var data = FakeRankings.Data(answer);
-        var fields = new HashSet<string> { "z3001tank" };
+        var fields = new HashSet<string> { "characterData.character.z3001tank" };
 
         var dps = WarcraftLogsRankings.Table(data, 3001, "dps", 1800000000, fields);
         Assert.True(dps.Answered);
@@ -150,10 +150,49 @@ public class WarcraftLogsRankingsTests
         Assert.True(hps.Answered);
         Assert.Null(hps.Table);                                                 // a role not played: no table
         Assert.False(WarcraftLogsRankings.Table(data, 3001, "tank", 1800000000, fields).Answered);
-        Assert.False(WarcraftLogsRankings.Table(data, 3001, "dps", 1800000000, new HashSet<string> { "z3001dps" }).Answered);
+        Assert.False(WarcraftLogsRankings.Table(data, 3001, "dps", 1800000000, new HashSet<string> { "characterData.character.z3001dps" }).Answered);
         Assert.False(WarcraftLogsRankings.Table(FakeRankings.Data(FakeRankings.Lookup(7001)), 3001, "dps", 1, null).Answered);
         Assert.Equal("Raid 3002", WarcraftLogsRankings.ZoneName(data, 3002));
         Assert.Equal((7001L, (long?)7001, "Aerin Testwood"), WarcraftLogsRankings.CharacterOf(data));
+    }
+
+    [Fact]
+    public void A_table_whose_rows_cannot_say_their_kills_is_not_answered()
+    {
+        static LogsTableAnswer Of(JsonObject zone, IReadOnlySet<string>? fields = null) =>
+            WarcraftLogsRankings.Table(FakeRankings.Data(FakeRankings.Answer(7001, "Aerin Testwood", FakeRankings.Tables(("z3001dps", zone)))), 3001, "dps", 1, fields);
+
+        Assert.True(Of(FakeRankings.Zone(3001, FakeRankings.Boss(90001, "Boss One", 0))).Answered);   // measured: every boss with 0
+
+        var noKills = FakeRankings.Boss(90001, "Boss One", 0);
+        noKills.Remove("totalKills");
+        Assert.False(Of(FakeRankings.Zone(3001, FakeRankings.Boss(90002, "Boss Two", 0), noKills)).Answered);
+        var textKills = FakeRankings.Boss(90001, "Boss One", 0);
+        textKills["totalKills"] = "0";
+        Assert.False(Of(FakeRankings.Zone(3001, textKills)).Answered);
+        var noEncounter = FakeRankings.Boss(90001, "Boss One", 0);
+        noEncounter["encounter"] = new JsonObject { ["encounterID"] = 90001 };
+        Assert.False(Of(FakeRankings.Zone(3001, FakeRankings.Boss(90002, "Boss Two", 0), noEncounter)).Answered);
+        Assert.False(Of(FakeRankings.Zone(3001)).Answered);                     // no rows at all
+
+        // An error under the table, not on it: the table still failed.
+        Assert.False(Of(FakeRankings.Zone(3001, FakeRankings.Boss(90001, "Boss One", 0)),
+            new HashSet<string> { "characterData.character.z3001dps.rankings.0.encounter" }).Answered);
+        Assert.True(Of(FakeRankings.Zone(3001, FakeRankings.Boss(90001, "Boss One", 0)),
+            new HashSet<string> { "characterData.character.z3001dpsx" }).Answered);
+    }
+
+    [Fact]
+    public void Only_a_plain_null_character_is_no_character()
+    {
+        Assert.True(WarcraftLogsRankings.NoCharacter(FakeRankings.Data(FakeRankings.Lookup(null))));
+        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data(FakeRankings.Lookup(7001))));
+        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data("""{"data":{"characterData":null}}""")));
+        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data("""{"data":{"characterData":{"character":"7001"}}}""")));
+        Assert.True(WarcraftLogsRankings.CharacterFailed(new HashSet<string> { "characterData" }));
+        Assert.True(WarcraftLogsRankings.CharacterFailed(new HashSet<string> { "characterData.character" }));
+        Assert.False(WarcraftLogsRankings.CharacterFailed(new HashSet<string> { "characterData.character.z3001dps" }));
+        Assert.False(WarcraftLogsRankings.CharacterFailed(null));
     }
 
     private static LogsTable T(int kills) => new(1, kills, [new LogsBoss(90001, "Boss One", kills)]);
@@ -228,7 +267,7 @@ public class WarcraftLogsRankingsTests
             new Dictionary<string, object?> { ["name"] = "Aerin \"Testwood\"", ["slug"] = "normal", ["region"] = "us" });
 
         Assert.Equal(WarcraftLogsStatus.Ok, answer.Status);
-        Assert.Equal(new HashSet<string> { "z3002dps" }, answer.FieldErrors);
+        Assert.Equal(new HashSet<string> { "characterData.character.z3002dps" }, answer.FieldErrors);
         using var sent = JsonDocument.Parse(body!);
         Assert.Equal(WarcraftLogsRankings.LookupQuery, sent.RootElement.GetProperty("query").GetString());
         Assert.Equal("Aerin \"Testwood\"", sent.RootElement.GetProperty("variables").GetProperty("name").GetString());

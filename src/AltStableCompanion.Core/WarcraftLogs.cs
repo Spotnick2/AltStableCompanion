@@ -56,9 +56,9 @@ public sealed record WarcraftLogsRate(int LimitPerHour, double SpentThisHour, in
 /// shown under the button, never logged, so never in diagnostics (Codex on #111).
 /// </param>
 /// <param name="FieldErrors">
-/// An Ok answer whose <c>data</c> came with errors: the last name on each error's path, so the
-/// alias that failed (a zone that "Unable to load rankings data", measured 2026-12-09). The rest
-/// of the answer stands.
+/// An Ok answer whose <c>data</c> came with errors: each error's path, joined by dots
+/// (<c>characterData.character.z3004dps</c> for a zone that is "Unable to load rankings data",
+/// measured 2026-12-09). The rest of the answer stands.
 /// </param>
 public sealed record WarcraftLogsAnswer(WarcraftLogsStatus Status, JsonElement? Data = null, TimeSpan? RetryAfter = null, string? Problem = null,
     string? Said = null, IReadOnlySet<string>? FieldErrors = null);
@@ -231,17 +231,25 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
         }
     }
 
-    // Each error's field: the last name on its path. Null when an error has no path, which is
-    // not one field's error but the query's.
+    // Each error's field: its whole path, names and indexes joined by dots
+    // ("characterData.character.z3001dps"), so a caller tells the character's own error from one
+    // under a field of it (Codex on #112). Null when an error has no path, which is not one
+    // field's error but the query's.
     private static HashSet<string>? FieldsOf(JsonElement errors)
     {
         var fields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in errors.EnumerateArray())
         {
             if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty("path", out var path) || path.ValueKind != JsonValueKind.Array) return null;
-            var last = path.EnumerateArray().LastOrDefault(p => p.ValueKind == JsonValueKind.String);
-            if (last.ValueKind != JsonValueKind.String) return null;
-            fields.Add(last.GetString()!);
+            var parts = new List<string>();
+            foreach (var p in path.EnumerateArray())
+            {
+                if (p.ValueKind == JsonValueKind.String) parts.Add(p.GetString()!);
+                else if (p.ValueKind == JsonValueKind.Number) parts.Add(p.GetRawText());
+                else return null;
+            }
+            if (parts.Count == 0) return null;
+            fields.Add(string.Join('.', parts));
         }
         return fields;
     }

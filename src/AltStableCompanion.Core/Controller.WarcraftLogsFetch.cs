@@ -24,6 +24,12 @@ public sealed partial class Controller
 {
     private readonly Lock _logsCacheLock = new();
     private WarcraftLogsCache _logsCache = new();       // under _logsCacheLock
+    // Under _logsCacheLock: bumped by each override edit of a GUID. A fetch applies what it got
+    // for a GUID only while it is the one it started with: an answer for the old choice is
+    // dropped (Codex on #112).
+    private readonly Dictionary<string, int> _logsSelection = new(StringComparer.Ordinal);
+    private bool _logsUnwritten;                        // under _logsCacheLock: a change the cache file or the addon has not got
+    private readonly Lock _logsWriteLock = new();       // one writer of the cache file and the addon at a time, taken before _logsCacheLock
     private bool _logsFetching;                         // under _gate
     private Task? _logsFetch;
     private Timer? _logsTimer;
@@ -133,11 +139,16 @@ public sealed partial class Controller
         {
             LogsOverride? over;
             LogsLookup? known;
+            int selection;
             lock (_logsCacheLock)
             {
                 over = _logsCache.Overrides.GetValueOrDefault(guid);
                 known = _logsCache.Lookups.GetValueOrDefault(guid);
+                selection = _logsSelection.GetValueOrDefault(guid);
             }
+            // Under _logsCacheLock: the override was not edited since this GUID's turn began.
+            bool Same() => _logsSelection.GetValueOrDefault(guid) == selection;
+
             long id;
             if (over is not null)
             {
@@ -147,9 +158,18 @@ public sealed partial class Controller
                 {
                     var (look, answer) = await LookupAsync(client, over.Target.Name!, over.Target.Slug!, over.Target.Region!, Current);
                     if (answer is not null) { stopped = answer; break; }
-                    if (look is not { } l) { missing++; DropEntry(guid); continue; }
+                    if (look is not { } l)
+                    {
+                        missing++;
+                        lock (_logsCacheLock) if (Same()) _logsCache.Entries.Remove(guid);
+                        continue;
+                    }
                     id = l.Id;
-                    lock (_logsCacheLock) _logsCache.Overrides[guid] = over with { WclId = id, Name = l.Name };
+                    lock (_logsCacheLock)
+                    {
+                        if (!Same()) continue;
+                        _logsCache.Overrides[guid] = over = over with { WclId = id, Name = l.Name };
+                    }
                 }
             }
             else
@@ -165,24 +185,48 @@ public sealed partial class Controller
                     if (look is not { } l)
                     {
                         missing++;
-                        lock (_logsCacheLock) _logsCache.Lookups.Remove(guid);
-                        DropEntry(guid);
+                        lock (_logsCacheLock)
+                        {
+                            if (Same())
+                            {
+                                _logsCache.Lookups.Remove(guid);
+                                _logsCache.Entries.Remove(guid);
+                            }
+                        }
                         continue;
                     }
                     id = l.Id;
-                    lock (_logsCacheLock) _logsCache.Lookups[guid] = new LogsLookup(id, region, slug, c.Name);
+                    lock (_logsCacheLock)
+                    {
+                        if (!Same()) continue;
+                        _logsCache.Lookups[guid] = new LogsLookup(id, region, slug, c.Name);
+                    }
                 }
+            }
+            // Another Warcraft Logs character now: the old one's rankings go before its own are
+            // asked for, so a failed ask leaves none rather than the old ones (contract v1).
+            lock (_logsCacheLock)
+            {
+                if (!Same()) continue;
+                if (_logsCache.Entries.TryGetValue(guid, out var had) && had.WclId != id) _logsCache.Entries.Remove(guid);
             }
 
             var rankings = await _logs!.QueryAsync(client, WarcraftLogsRankings.RankingsQuery(), Current, CancellationToken.None,
                 new Dictionary<string, object?> { ["id"] = id });
             if (rankings.Status != WarcraftLogsStatus.Ok) { stopped = rankings; break; }
             var data = rankings.Data!.Value;
+            // The character's own field failed, or is not a character: a failure, and what was kept stays.
+            if (WarcraftLogsRankings.CharacterFailed(rankings.FieldErrors)
+                || (WarcraftLogsRankings.CharacterOf(data) is null && !WarcraftLogsRankings.NoCharacter(data)))
+            {
+                stopped = rankings with { Status = WarcraftLogsStatus.Failed, Problem = "its answer could not be read" };
+                break;
+            }
             if (WarcraftLogsRankings.CharacterOf(data) is not { } who)
             {
-                // The id answers no character: none, whatever was kept.
+                // The id plainly answers no character: none, whatever was kept.
                 missing++;
-                DropEntry(guid);
+                lock (_logsCacheLock) if (Same()) _logsCache.Entries.Remove(guid);
                 continue;
             }
             var names = WarcraftLogsRankings.LiveZones.ToDictionary(z => z, z => WarcraftLogsRankings.ZoneName(data, z));
@@ -192,10 +236,12 @@ public sealed partial class Controller
                     answers[(z, r.Key)] = WarcraftLogsRankings.Table(data, z, r.Key, fetched, rankings.FieldErrors);
             lock (_logsCacheLock)
             {
+                // Edited while it was asked: the answer is the old choice's, and goes.
+                if (!Same()) continue;
                 var entry = WarcraftLogsRankings.Merge(_logsCache.Entries.GetValueOrDefault(guid), who.Id, who.Canonical, over is not null, names, answers);
                 if (entry.Zones.Count > 0) _logsCache.Entries[guid] = entry;
                 else _logsCache.Entries.Remove(guid);
-                if (over is not null) _logsCache.Overrides[guid] = (_logsCache.Overrides.GetValueOrDefault(guid) ?? over) with { WclId = who.Id, Name = who.Name };
+                if (over is not null) _logsCache.Overrides[guid] = over with { WclId = who.Id, Name = who.Name };
             }
             if (over is not null) borrowed++; else found++;
         }
@@ -213,7 +259,7 @@ public sealed partial class Controller
                 }
             }
         }
-        var created = WriteLogs(install);
+        var unwritten = WriteLogs(install, out var created);
 
         if (stopped is not null && stopped.Status == WarcraftLogsStatus.Refused)
         {
@@ -233,7 +279,8 @@ public sealed partial class Controller
             : $"Rankings fetched at {when} until it stopped: {counts}. " + StopText(stopped);
         if (unknown > 0 && region is null) note += " The game's region is not in Config.wtf, so characters are not looked up; an override still works.";
         if (created) note += " " + PassText.LogsAddonCreated;
-        return new LogsFetchState(Note: note, Problem: stopped is not null);
+        if (unwritten is not null) note += " " + unwritten;
+        return new LogsFetchState(Note: note, Problem: stopped is not null || unwritten is not null);
     }
 
     private static string StopText(WarcraftLogsAnswer a) => a.Status switch
@@ -251,14 +298,12 @@ public sealed partial class Controller
         var answer = await _logs!.QueryAsync(client, WarcraftLogsRankings.LookupQuery, current, CancellationToken.None,
             new Dictionary<string, object?> { ["name"] = name, ["slug"] = slug, ["region"] = region });
         if (answer.Status != WarcraftLogsStatus.Ok) return (null, answer);
-        // The character's field failed: not "none", a failure.
-        if (answer.FieldErrors?.Contains("character") == true) return (null, answer with { Status = WarcraftLogsStatus.Failed, Problem = "the lookup failed" });
-        return WarcraftLogsRankings.CharacterOf(answer.Data!.Value) is { } c ? ((c.Id, c.Name), null) : (null, null);
-    }
-
-    private void DropEntry(string guid)
-    {
-        lock (_logsCacheLock) _logsCache.Entries.Remove(guid);
+        var data = answer.Data!.Value;
+        if (WarcraftLogsRankings.CharacterOf(data) is { } c) return ((c.Id, c.Name), null);
+        // "None" only when said plainly; the character's field failing, or another shape, is a failure.
+        return !WarcraftLogsRankings.CharacterFailed(answer.FieldErrors) && WarcraftLogsRankings.NoCharacter(data)
+            ? (null, null)
+            : (null, answer with { Status = WarcraftLogsStatus.Failed, Problem = "the lookup failed" });
     }
 
     // Every alt not hidden, from every account: the newest record of a GUID wins; hidden anywhere is hidden.
@@ -274,43 +319,58 @@ public sealed partial class Controller
         return chars;
     }
 
-    // The cache saved, then the addon written from it. True when the addon's folder was created:
-    // the game finds a new addon only at its next start.
-    private bool WriteLogs(WowInstall install)
+    // The cache saved, then the addon written from it (no addon without an install). Null when
+    // both are, else what was not, for the player. One writer at a time, each from the cache as
+    // it stands when its turn comes: a fetch's write cannot put back what a Clear took out
+    // (Codex on #112). `created`: the addon's folder was made, and the game finds a new addon
+    // only at its next start.
+    private string? WriteLogs(WowInstall? install, out bool created)
     {
-        Dictionary<string, LogsEntry> entries;
-        lock (_logsCacheLock)
+        created = false;
+        lock (_logsWriteLock)
         {
-            try
+            string? problem = null;
+            Dictionary<string, LogsEntry> entries;
+            lock (_logsCacheLock)
             {
-                _logsCache.Save(_dataDir);
+                try
+                {
+                    _logsCache.Save(_dataDir);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _log?.Write($"warcraft logs: {WarcraftLogsCache.FileName} could not be saved: {ex.GetType().Name}");
+                    problem = PassText.LogsCacheNotSaved;
+                }
+                entries = new Dictionary<string, LogsEntry>(_logsCache.Entries, StringComparer.Ordinal);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            if (install is not null)
             {
-                _log?.Write($"warcraft logs: {WarcraftLogsCache.FileName} could not be saved: {ex.GetType().Name}");
+                // Nothing to write, and no folder yet: none is made for nothing.
+                var folder = new LogsFolder(install.AddOnsDir);
+                if (entries.Count > 0 || File.Exists(folder.TocPath))
+                {
+                    try
+                    {
+                        created = folder.EnsureToc();
+                        folder.Write(entries, new DateTimeOffset(_clock().ToUniversalTime(), TimeSpan.Zero));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _log?.Write($"warcraft logs: the AltStableLogs addon could not be written: {ex.GetType().Name}");
+                        problem = PassText.LogsAddonNotWritten;
+                    }
+                }
             }
-            entries = new Dictionary<string, LogsEntry>(_logsCache.Entries, StringComparer.Ordinal);
-        }
-        // Nothing to write, and no folder yet: none is made for nothing.
-        var folder = new LogsFolder(install.AddOnsDir);
-        if (entries.Count == 0 && !File.Exists(folder.TocPath)) return false;
-        try
-        {
-            var created = folder.EnsureToc();
-            folder.Write(entries, new DateTimeOffset(_clock().ToUniversalTime(), TimeSpan.Zero));
-            return created;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _log?.Write($"warcraft logs: the AltStableLogs addon could not be written: {ex.GetType().Name}");
-            return false;
+            lock (_logsCacheLock) _logsUnwritten = problem is not null;
+            return problem;
         }
     }
 
     /// <summary>
     /// The per-alt override: a Warcraft Logs character address or id pasted on the alt's row.
-    /// Null when set, else why not. Its rankings, and any kept for the alt, go at once: they are
-    /// the old character's. Sends nothing: the next fetch asks.
+    /// Null when set and written, else why not. Its rankings, and any kept for the alt, go at
+    /// once: they are the old character's. Sends nothing: the next fetch asks.
     /// </summary>
     public string? SetLogsOverride(string guid, string text)
     {
@@ -320,38 +380,41 @@ public sealed partial class Controller
         {
             _logsCache.Overrides[guid] = new LogsOverride(target);
             _logsCache.Entries.Remove(guid);
+            _logsSelection[guid] = _logsSelection.GetValueOrDefault(guid) + 1;
         }
-        AfterOverride("set");
-        return null;
+        return AfterOverride("an override was set");
     }
 
-    /// <summary>The override cleared: the alt's borrowed rankings go from the addon at once.</summary>
-    public void ClearLogsOverride(string guid)
+    /// <summary>
+    /// The override cleared: the alt's borrowed rankings go from the addon at once. Null when
+    /// written, else why not; pressed again, it writes again even though the override is gone.
+    /// </summary>
+    public string? ClearLogsOverride(string guid)
     {
+        string what;
         lock (_logsCacheLock)
         {
-            if (!_logsCache.Overrides.Remove(guid)) return;
-            _logsCache.Entries.Remove(guid);
+            if (_logsCache.Overrides.Remove(guid))
+            {
+                _logsCache.Entries.Remove(guid);
+                _logsSelection[guid] = _logsSelection.GetValueOrDefault(guid) + 1;
+                what = "an override was cleared";
+            }
+            else if (_logsUnwritten) what = "the rankings are written again";
+            else return null;
         }
-        AfterOverride("cleared");
+        return AfterOverride(what);
     }
 
-    private void AfterOverride(string what)
+    private string? AfterOverride(string what)
     {
-        _log?.Write($"warcraft logs: an override was {what}");
+        _log?.Write("warcraft logs: " + what);
         WowInstall? install;
         lock (_gate) install = _current.Shell.Install;
-        if (install is not null) WriteLogs(install);
-        else
-        {
-            lock (_logsCacheLock)
-            {
-                try { _logsCache.Save(_dataDir); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log?.Write($"warcraft logs: {WarcraftLogsCache.FileName} could not be saved: {ex.GetType().Name}"); }
-            }
-        }
+        var problem = WriteLogs(install, out _);
         PublishLogsRows();
         Changed?.Invoke();
+        return problem;
     }
 
     private void PublishLogsRows()

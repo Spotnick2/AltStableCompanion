@@ -179,6 +179,12 @@ public static class PassText
     public const string LogsAddonCreated =
         "The AltStableLogs addon was created: quit the game and start it again once so it loads it. After that, /reload picks up new rankings.";
 
+    public const string LogsAddonNotWritten =
+        "The AltStableLogs addon could not be written, so the game still reads what it had. Close what holds its files and press it again.";
+
+    public const string LogsCacheNotSaved =
+        "warcraftlogs.json could not be saved in the app's folder: the change lasts only until the app closes. Press it again to retry.";
+
     /// <summary>What an override may be, said when the pasted text is none of it.</summary>
     public const string LogsOverrideHelp =
         "Paste a Warcraft Logs character's address (forever.warcraftlogs.com/character/...) or its id.";

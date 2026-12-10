@@ -174,8 +174,9 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         ApplyLogsOverride = new Command<string>(ApplyOverride);
         ClearLogsOverride = new Command<string>(guid =>
         {
-            controller.ClearLogsOverride(guid);
-            CloseOverride();
+            // Not written: the box stays open with why, and Clear writes again.
+            if (controller.ClearLogsOverride(guid) is { } problem) LogsOverrideProblem = problem;
+            else CloseOverride();
         });
         CancelLogsOverride = new Command(CloseOverride);
         OpenLogsClients = new Command(() => OpenUrl(PassText.WarcraftLogsClientsUrl));
