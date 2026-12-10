@@ -17,7 +17,7 @@ the cutouts the addon's Roster scene draws your characters with.
 | **Portraits from the armory** (a setting in this app) | Takes each character's picture from Blizzard's armory website, with no capture | No: the app asks you once |
 | **Enhanced portraits** (a setting in this app) | Asks the Codex CLI on your PC for a nicer picture of each portrait | No: off by default, and it uses your ChatGPT account's usage |
 | **Google Sheet** (a setting in this app) | Writes your characters, their skills, reputations and gear into a spreadsheet in your Google Drive | No: off until you connect |
-| **Warcraft Logs** (a setting in this app) | Raid rankings for AltStable's Raids page, coming; for now, sets up and tests your own Warcraft Logs client | No: nothing is sent until you press Test |
+| **Warcraft Logs** (a setting in this app) | Raid rankings for AltStable's Raids page, fetched with your own Warcraft Logs client into the generated `AltStableLogs` addon | No: nothing is sent until you save a client |
 
 ## Install
 
@@ -293,8 +293,8 @@ nothing else. Each export also reads back the app's own Data tab.
 ## Warcraft Logs (optional)
 
 Your alts' raid rankings from [Warcraft Logs](https://forever.warcraftlogs.com), for
-AltStable's Raids page, are on their way. This version only sets up the Warcraft Logs client
-they need, and tests it.
+AltStable's Raids page: the app fetches them with your own Warcraft Logs client and writes
+them into a small generated addon, `AltStableLogs`, beside AltStable.
 
 - **Your own Warcraft Logs API client.** Sign in at `forever.warcraftlogs.com` (Forever's own
   Warcraft Logs, not `www`), create an API client with any name (no redirect URL is needed),
@@ -305,12 +305,31 @@ they need, and tests it.
   left, and which zones it lists for Barrow Deeps, Hyjal Summit and Onyxia's Lair. Nothing
   about your characters is sent. If the client was not opted in, Test says so. **Remove**
   forgets the client.
+- **The rankings** are fetched once after the game closes, and when you press **Fetch
+  rankings now**. Each character AltStable lists (not the hidden ones) is looked up on
+  Warcraft Logs by its name, its ruleset (Normal, PvP, RP or RP-PvP) and your region (the
+  game's `Config.wtf`), once; a character found there then gets its rankings in Onyxia's
+  Lair, Hyjal Summit and Barrow Deeps, as a damage dealer, a healer and a tank. That costs
+  about 45 of the client's 3000 points an hour per character found, and about 1 per
+  character not found. A Hardcore character, or any character when the region is not known,
+  is not looked up.
+- **The addon:** the rankings go into `Interface\AddOns\AltStableLogs`, which AltStable's
+  Raids page reads. The first time, quit the game and start it again so it loads the new
+  addon; after that, `/reload` picks up new rankings. Rankings that could not be fetched
+  keep their last good copy; a role with no kills has none.
+- **Another character's rankings (an override):** a character's row in the list has a
+  **Warcraft Logs...** link. Paste another Warcraft Logs character's address (or its id)
+  there to use its rankings instead, for example to try the Raids page before your own
+  first log; the addon marks them as borrowed. **Clear** takes them out of the addon at
+  once.
 - It is kept like the Blizzard client: encrypted for your Windows user
   (`warcraftlogs-client.bin` in the app's folder), never shown again, written to the log or
-  put in diagnostics.
-- What leaves your PC, only when you press Test: the client ID and secret to
-  `forever.warcraftlogs.com/oauth/token`, for a token; then one question to
-  `forever.warcraftlogs.com/api/v2/client`.
+  put in diagnostics. What Warcraft Logs answered is kept in `warcraftlogs.json` in the
+  app's folder, and in the addon; the log only counts characters.
+- What leaves your PC: the client ID and secret to `forever.warcraftlogs.com/oauth/token`,
+  for a token; then questions to `forever.warcraftlogs.com/api/v2/client` - on Test, the
+  points and zones; on a fetch, each character's name, ruleset and region, and its
+  Warcraft Logs id.
 
 ## Updates
 
@@ -335,17 +354,18 @@ the one it is. **Help → About** is the authority on what is running.
 ## What it touches
 
 No network access, except the five things you ask for: portraits from the armory,
-enhanced portraits and the Google Sheet, which you switch on, the update check, and the
-Warcraft Logs Test.
+enhanced portraits and the Google Sheet, which you switch on, the update check, and
+Warcraft Logs, once you save your own client there.
 
 It touches only (the [privacy policy](PRIVACY.md) has what it sends where, and what it does
 with your Google data):
 - the screenshots it matched to a capture, and, when you clean up the character list and
   say yes, those of the characters you clean up;
-- the `AltStableCutouts` addon folder;
+- the `AltStableCutouts` addon folder, and, with Warcraft Logs, the `AltStableLogs` one;
 - its own settings and log in `%APPDATA%\AltStableCompanion`, and there, in `originals`, each
-  enhanced portrait as Codex made it, full size (about 2 MB each), your Blizzard API
-  client when you save one, and your Google sign-in when you connect;
+  enhanced portrait as Codex made it, full size (about 2 MB each), your Blizzard and
+  Warcraft Logs API clients when you save them, what Warcraft Logs answered, and your
+  Google sign-in when you connect;
 - a diagnostics file in your Downloads folder, only when you press Help → **Save diagnostics…**;
 - for enhanced portraits, Codex's own `generated_images` folder, read only.
 

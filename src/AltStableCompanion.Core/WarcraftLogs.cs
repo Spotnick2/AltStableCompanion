@@ -55,8 +55,13 @@ public sealed record WarcraftLogsRate(int LimitPerHour, double SpentThisHour, in
 /// The API's own words for a GraphQL error, with the client's id, secret and token taken out:
 /// shown under the button, never logged, so never in diagnostics (Codex on #111).
 /// </param>
+/// <param name="FieldErrors">
+/// An Ok answer whose <c>data</c> came with errors: each error's path, joined by dots
+/// (<c>characterData.character.z3004dps</c> for a zone that is "Unable to load rankings data",
+/// measured 2026-12-09). The rest of the answer stands.
+/// </param>
 public sealed record WarcraftLogsAnswer(WarcraftLogsStatus Status, JsonElement? Data = null, TimeSpan? RetryAfter = null, string? Problem = null,
-    string? Said = null);
+    string? Said = null, IReadOnlySet<string>? FieldErrors = null);
 
 public sealed record WarcraftLogsEncounter(int Id, string Name);
 
@@ -136,7 +141,8 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
     /// <paramref name="current"/> (this is still the player's client) is asked before each token
     /// request and each query: false, and nothing more is sent.
     /// </summary>
-    public async Task<WarcraftLogsAnswer> QueryAsync(WarcraftLogsClient client, string query, Func<bool> current, CancellationToken ct)
+    public async Task<WarcraftLogsAnswer> QueryAsync(WarcraftLogsClient client, string query, Func<bool> current, CancellationToken ct,
+        IReadOnlyDictionary<string, object?>? variables = null)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -146,7 +152,9 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
             if (!current()) return new WarcraftLogsAnswer(WarcraftLogsStatus.NotAsked);
             using var request = new HttpRequestMessage(HttpMethod.Post, ApiUrl)
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { query }), Encoding.UTF8, "application/json"),
+                // A name goes in as a variable, never into the query's text.
+                Content = new StringContent(variables is null ? JsonSerializer.Serialize(new { query }) : JsonSerializer.Serialize(new { query, variables }),
+                    Encoding.UTF8, "application/json"),
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             // Only a 401's body is read: the opt-in is told apart by what it says.
@@ -200,7 +208,14 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) throw new JsonException();
-            if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
+            var hasData = root.TryGetProperty("data", out var answered) && answered.ValueKind == JsonValueKind.Object;
+            if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0
+                && hasData && FieldsOf(errors) is { } fields)
+            {
+                // Errors on some fields only: the rest of the answer stands.
+                return new WarcraftLogsAnswer(WarcraftLogsStatus.Ok, answered.Clone(), FieldErrors: fields);
+            }
+            if (root.TryGetProperty("errors", out errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
             {
                 var first = errors[0].ValueKind == JsonValueKind.Object && errors[0].TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
                     ? m.GetString() : null;
@@ -214,6 +229,29 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
         {
             return new WarcraftLogsAnswer(WarcraftLogsStatus.Failed, Problem: "the API's answer could not be read");
         }
+    }
+
+    // Each error's field: its whole path, names and indexes joined by dots
+    // ("characterData.character.z3001dps"), so a caller tells the character's own error from one
+    // under a field of it (Codex on #112). Null when an error has no path, which is not one
+    // field's error but the query's.
+    private static HashSet<string>? FieldsOf(JsonElement errors)
+    {
+        var fields = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in errors.EnumerateArray())
+        {
+            if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty("path", out var path) || path.ValueKind != JsonValueKind.Array) return null;
+            var parts = new List<string>();
+            foreach (var p in path.EnumerateArray())
+            {
+                if (p.ValueKind == JsonValueKind.String) parts.Add(p.GetString()!);
+                else if (p.ValueKind == JsonValueKind.Number) parts.Add(p.GetRawText());
+                else return null;
+            }
+            if (parts.Count == 0) return null;
+            fields.Add(string.Join('.', parts));
+        }
+        return fields;
     }
 
     // Before Short, so no part of a value is left by the cut.

@@ -155,8 +155,12 @@ public static class PassText
     /// <summary>The words under the Warcraft Logs client (#109): what it is for, what it sends, and how to get one.</summary>
     public const string WarcraftLogsExplanation =
         "Optional. Raid rankings from Warcraft Logs, for AltStable's Raids page, need your own Warcraft Logs API client. "
-        + "For now only Test uses it: it sends the client ID and secret to forever.warcraftlogs.com for a token, then asks "
-        + "the API how many of the hour's points are left and which raid zones it lists. Nothing about your characters is sent. "
+        + "With one saved, the app fetches them once after the game closes, and when you press Fetch rankings now: it sends "
+        + "the client ID and secret to forever.warcraftlogs.com for a token, then each character's name, ruleset and region "
+        + "(from the game's Config.wtf) to find it on Warcraft Logs, and asks for its rankings in Forever's raids. It writes "
+        + "them into an AltStableLogs addon beside AltStable; the first time, restart the game once so it loads it. "
+        + "A character's row can use another Warcraft Logs character instead (an override), for a test. Test only asks "
+        + "for a token, the hour's points and the raid zones. "
         + "To get a client, sign in at forever.warcraftlogs.com, create a client with any name (no redirect URL is needed), "
         + "then on your profile, in the Web API section, click \"Use New Limits\": the Forever API refuses a client without it. "
         + "Copy the client's ID and secret here. They are kept for this Windows user only, and never shown again.";
@@ -170,6 +174,34 @@ public static class PassText
         ApiClientState.NotDeleted => "The client is not used, but its file (warcraftlogs-client.bin, in the app's data folder) could not be deleted. Remove tries again, or delete the file yourself.",
         _ => "No client.",
     };
+
+    /// <summary>Said when a fetch created the AltStableLogs addon: the game finds a new addon only when it starts.</summary>
+    public const string LogsAddonCreated =
+        "The AltStableLogs addon was created: quit the game and start it again once so it loads it. After that, /reload picks up new rankings.";
+
+    public const string LogsAddonNotWritten =
+        "The AltStableLogs addon could not be written, so the game still reads what it had. Close what holds its files and press it again.";
+
+    public const string LogsCacheNotSaved =
+        "warcraftlogs.json could not be saved in the app's folder: the change lasts only until the app closes. Press it again to retry.";
+
+    /// <summary>What an override may be, said when the pasted text is none of it.</summary>
+    public const string LogsOverrideHelp =
+        "Paste a Warcraft Logs character's address (forever.warcraftlogs.com/character/...) or its id.";
+
+    /// <summary>A row whose alt uses another Warcraft Logs character (the override).</summary>
+    public static string LogsBorrowed(string name) => $"Warcraft Logs: {name} (override)";
+
+    /// <summary>A row whose alt was found on Warcraft Logs, with the zones it has rankings in.</summary>
+    public static string LogsFound(int zones) => zones switch
+    {
+        0 => "Warcraft Logs: found, no rankings yet",
+        1 => "Warcraft Logs: rankings in 1 raid",
+        var n => $"Warcraft Logs: rankings in {n} raids",
+    };
+
+    /// <summary>The row's link when its alt has nothing on Warcraft Logs yet.</summary>
+    public const string LogsSetOverride = "Warcraft Logs...";
 
     /// <summary>A Remove that could neither delete the client's file nor save the settings saying it is removed.</summary>
     public static string ApiClientNotRemoved(string fileName) =>

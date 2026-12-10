@@ -37,7 +37,11 @@ public sealed record RenderRecord(
 /// </summary>
 public sealed record RosterCharacter(string Guid, string Name, string? Class, string? Race, string? Gender, int Level, long Updated,
     string? RaceName = null, long GearAt = 0, string? Gear = null, long GearReadAt = 0, long LookAt = 0,
-    string? DrawnGear = null, long? DrawnOutfit = null, long DrawnLookAt = 0);
+    string? DrawnGear = null, long? DrawnOutfit = null, long DrawnLookAt = 0)
+{
+    /// <summary>The ruleset as AltStable records it (<c>Normal</c>, <c>PvP</c>, <c>RP</c>, <c>RPPvP</c>, <c>Hardcore</c>), or null: Warcraft Logs' server slug (#109).</summary>
+    public string? Ruleset { get; init; }
+}
 
 /// <summary>One account's capture store. <see cref="Refused"/> is set for a version this app does not know.</summary>
 public sealed record PortraitStore(string Path, int Version, IReadOnlyList<RenderRecord> Renders, string? Refused = null);
@@ -182,7 +186,7 @@ public static class SavedVariablesReader
                 PortraitJudge.GearOf(key => Num(e, key)),
                 Num(e, "gearReadAt") is double read ? (long)read : 0, Num(e, "lookAt") is double look ? (long)look : 0,
                 PortraitJudge.DrawnGearOf(key => Num(e, key)), Num(e, "drawnOutfit") is double outfit ? (long)outfit : null,
-                Num(e, "drawnLookAt") is double drawnAt ? (long)drawnAt : 0));
+                Num(e, "drawnLookAt") is double drawnAt ? (long)drawnAt : 0) { Ruleset = Str(e, "ruleset") });
         }
         return chars;
     }

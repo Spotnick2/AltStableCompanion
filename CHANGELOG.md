@@ -12,8 +12,16 @@ version's section, as it stands here, for the notes of its GitHub Release.
   (for Forever, at `forever.warcraftlogs.com`), encrypted for your Windows user like the
   Blizzard one. **Test** asks for a token, then shows the points the client has left this
   hour and the zones Warcraft Logs lists for Barrow Deeps, Hyjal Summit and Onyxia's Lair.
-  A client not opted into the new API limits is told where to do it. The raid rankings
-  themselves come later.
+  A client not opted into the new API limits is told where to do it.
+- **Warcraft Logs raid rankings (#109):** with a client saved, the app finds each of your
+  characters on Warcraft Logs (by name, ruleset and region) and fetches its rankings in
+  Onyxia's Lair, Hyjal Summit and Barrow Deeps, as damage, healing and tank, into a new
+  generated addon, `AltStableLogs`, for AltStable's Raids page. It fetches once after the
+  game closes, and when you press **Fetch rankings now**. The first time, restart the game
+  so it loads the new addon.
+- **An override per character:** a row's **Warcraft Logs...** link takes another Warcraft
+  Logs character's address or id, whose rankings are then used (marked as borrowed), for
+  example to try the Raids page before your own first log. **Clear** takes them out at once.
 
 ## [1.5.1]
 
