@@ -572,6 +572,47 @@ public class WarcraftLogsControllerTests
         }
     }
 
+    [Fact]
+    public void A_client_saved_while_the_settings_still_say_the_last_one_is_removed_is_said_at_risk_until_they_are_written()
+    {
+        using var t = new TempInstall();
+        var data = ArmoryWorkerTests.Data(t);
+        var file = WarcraftLogsClientStore.PathIn(data);
+        var settings = Path.Combine(data, "settings.json");
+        using (var c = Started(t, new FakeCdn(), saved: true))
+        {
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            Assert.Equal(PassText.WarcraftLogsState(ApiClientState.NotDeleted), c.RemoveWarcraftLogsClient());
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.SetAttributes(settings, FileAttributes.ReadOnly);
+            try
+            {
+                Assert.Equal(PassText.ApiClientNotKept, c.SetWarcraftLogsClient("another-client", "another-secret"));
+                Assert.Equal(ApiClientState.Saved, c.Current.WarcraftLogsClient);
+                Assert.True(Settings.Load(data).WarcraftLogsRemoved);          // what the next start would read
+            }
+            finally
+            {
+                File.SetAttributes(settings, FileAttributes.Normal);
+            }
+            c.SetPaused(true);                                             // the settings written again
+            Assert.False(Settings.Load(data).WarcraftLogsRemoved);
+
+            // With settings that can be written, the same replacement is no warning.
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            Assert.NotNull(c.RemoveWarcraftLogsClient());
+            File.SetAttributes(file, FileAttributes.Normal);
+            Assert.True(Settings.Load(data).WarcraftLogsRemoved);
+            Assert.Null(c.SetWarcraftLogsClient("another-client", "another-secret"));
+            Assert.False(Settings.Load(data).WarcraftLogsRemoved);
+        }
+        using (var c = Started(t, new FakeCdn(), restart: true))
+        {
+            Assert.Equal(ApiClientState.Saved, c.Current.WarcraftLogsClient);
+            Assert.Equal(new WarcraftLogsClient("another-client", "another-secret"), WarcraftLogsClientStore.Load(data, out _));
+        }
+    }
+
     // The client's file cannot be deleted, and File.Exists says it is not there (measured 2026-12-09).
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static IDisposable DeniedDelete(string data)

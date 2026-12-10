@@ -642,11 +642,18 @@ public sealed partial class Controller
             PublishBlizzardState();
         }
         _blizzard?.Forget();
-        if (removed) Save(s => s with { BlizzardRemoved = false }, quiet: true);
+        var unsaved = false;
+        if (removed)
+        {
+            Save(s => s with { BlizzardRemoved = false }, quiet: true);
+            lock (_gate) unsaved = _saveOwed;
+        }
         _log?.Write("armory: a Blizzard API client was saved");
         Changed?.Invoke();
         WakeArmory();
-        return null;
+        // The settings on disk still say the old client is removed: the next start would delete
+        // this one, until they are written (each pass tries again). Said, not taken for success.
+        return unsaved ? PassText.ApiClientNotKept : null;
     }
 
     /// <summary>

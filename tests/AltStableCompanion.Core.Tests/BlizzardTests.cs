@@ -640,6 +640,30 @@ public class ArmoryApiWorkerTests
     }
 
     [Fact]
+    public void A_client_saved_while_the_settings_still_say_the_last_one_is_removed_is_said_at_risk()
+    {
+        using var t = new TempInstall();
+        var file = BlizzardClientStore.PathIn(ArmoryWorkerTests.Data(t));
+        var settings = Path.Combine(ArmoryWorkerTests.Data(t), "settings.json");
+        using var c = Started(t, new FakeCdn());
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        Assert.Equal(PassText.BlizzardState(ApiClientState.NotDeleted), c.RemoveBlizzardClient());
+        File.SetAttributes(file, FileAttributes.Normal);
+        File.SetAttributes(settings, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Equal(PassText.ApiClientNotKept, c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
+            Assert.Equal(ApiClientState.Saved, c.Current.BlizzardClient);
+        }
+        finally
+        {
+            File.SetAttributes(settings, FileAttributes.Normal);
+        }
+        // Written once they can be: no warning for the next client.
+        Assert.Null(c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
+    }
+
+    [Fact]
     public async Task A_busy_answer_to_test_holds_the_api_and_the_cdn()
     {
         using var t = new TempInstall();

@@ -83,10 +83,17 @@ public sealed partial class Controller
             PublishWarcraftLogsState();
         }
         _logs.Forget();
-        if (removed) Save(s => s with { WarcraftLogsRemoved = false }, quiet: true);
+        var unsaved = false;
+        if (removed)
+        {
+            Save(s => s with { WarcraftLogsRemoved = false }, quiet: true);
+            lock (_gate) unsaved = _saveOwed;
+        }
         _log?.Write("warcraft logs: an API client was saved");
         Changed?.Invoke();
-        return null;
+        // The settings on disk still say the old client is removed: the next start would delete
+        // this one, until they are written (each pass tries again). Said, not taken for success.
+        return unsaved ? PassText.ApiClientNotKept : null;
     }
 
     /// <summary>

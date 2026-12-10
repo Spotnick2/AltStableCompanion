@@ -176,6 +176,11 @@ public static class PassText
         $"The client is not used now, but neither its file ({fileName}, in the app's data folder) could be deleted nor the settings saved, "
         + "so the app may use it again at its next start. Delete the file yourself.";
 
+    /// <summary>A client saved while the settings, which could not be written, still say the one before it is removed.</summary>
+    public const string ApiClientNotKept =
+        "The client is saved and used now, but the app's settings could not be written, and they still say the client before it "
+        + "is removed: until they can be written (the app keeps trying), its next start would delete this one too.";
+
     /// <summary>Where the client stands, under its buttons.</summary>
     public static string BlizzardState(ApiClientState state) => state switch
     {

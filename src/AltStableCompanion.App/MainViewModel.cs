@@ -160,11 +160,11 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         ConfirmCleanUp = new Command(CleanUp);
         SaveBlizzard = new Command(SaveBlizzardClient);
         TestBlizzard = new Command(TestBlizzardClient);
-        RemoveBlizzard = new Command(() => BlizzardNote = controller.RemoveBlizzardClient());
+        RemoveBlizzard = new Command(() => NoteBlizzard(controller.RemoveBlizzardClient()));
         OpenBlizzardClients = new Command(() => OpenUrl(PassText.BlizzardClientsUrl));
         SaveLogs = new Command(SaveLogsClient);
         TestLogs = new Command(TestLogsClient);
-        RemoveLogs = new Command(() => LogsNote = controller.RemoveWarcraftLogsClient());
+        RemoveLogs = new Command(() => NoteLogs(controller.RemoveWarcraftLogsClient()));
         OpenLogsClients = new Command(() => OpenUrl(PassText.WarcraftLogsClientsUrl));
         ConnectGoogle = new Command(() => controller.ConnectGoogle(uri => OpenUrl(uri.OriginalString)));
         CancelGoogle = new Command(controller.CancelGoogleConnect);
@@ -244,13 +244,23 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private void SaveBlizzardClient()
     {
         var problem = _controller.SetBlizzardClient(_blizzardId, _blizzardSecret);
-        if (problem is null)
+        if (problem is null || _controller.Current.BlizzardClient == ApiClientState.Saved)
         {
             // Out of the window's memory too: what was typed is never shown again.
             BlizzardClientId = "";
             BlizzardClientSecret = "";
         }
-        BlizzardNote = problem;
+        NoteBlizzard(problem);
+    }
+
+    // The note is for the state it was said in: the refresh the player's own Save or Remove
+    // queued does not clear it, a later change of state does (Codex on #111).
+    private ApiClientState _blizzardNoteFor;
+
+    private void NoteBlizzard(string? note)
+    {
+        _blizzardNoteFor = _controller.Current.BlizzardClient;
+        BlizzardNote = note;
     }
 
     private void TestBlizzardClient()
@@ -260,7 +270,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         _controller.TestBlizzardClientAsync().ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             TestBlizzard.Enabled = true;
-            BlizzardNote = t.IsCompletedSuccessfully ? t.Result : "Battle.net could not be asked.";
+            NoteBlizzard(t.IsCompletedSuccessfully ? t.Result : "Battle.net could not be asked.");
         }));
     }
 
@@ -291,13 +301,23 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     private void SaveLogsClient()
     {
         var problem = _controller.SetWarcraftLogsClient(_logsId, _logsSecret);
-        if (problem is null)
+        if (problem is null || _controller.Current.WarcraftLogsClient == ApiClientState.Saved)
         {
             // Out of the window's memory too: what was typed is never shown again.
             LogsClientId = "";
             LogsClientSecret = "";
         }
-        LogsNote = problem;
+        NoteLogs(problem);
+    }
+
+    // The note is for the state it was said in: the refresh the player's own Save or Remove
+    // queued does not clear it, a later change of state does (Codex on #111).
+    private ApiClientState _logsNoteFor;
+
+    private void NoteLogs(string? note)
+    {
+        _logsNoteFor = _controller.Current.WarcraftLogsClient;
+        LogsNote = note;
     }
 
     private const string AskingLogs = "Asking Warcraft Logs...";
@@ -309,7 +329,7 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         _controller.TestWarcraftLogsClientAsync().ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             TestLogs.Enabled = true;
-            LogsNote = t.IsCompletedSuccessfully ? t.Result : "Warcraft Logs could not be asked.";
+            NoteLogs(t.IsCompletedSuccessfully ? t.Result : "Warcraft Logs could not be asked.");
         }));
     }
 
@@ -1162,14 +1182,14 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         {
             Raise(nameof(BlizzardEntering));
             Raise(nameof(BlizzardRemovable));
-            if (_blizzardNote != "Asking Battle.net...") _blizzardNote = null;
+            if (_blizzardNote != "Asking Battle.net..." && now.BlizzardClient != _blizzardNoteFor) _blizzardNote = null;
             Raise(nameof(BlizzardStatus));
         }
         if (Set(ref _logs, now.WarcraftLogsClient, nameof(LogsSaved)))
         {
             Raise(nameof(LogsEntering));
             Raise(nameof(LogsRemovable));
-            if (_logsNote != AskingLogs) _logsNote = null;
+            if (_logsNote != AskingLogs && now.WarcraftLogsClient != _logsNoteFor) _logsNote = null;
             Raise(nameof(LogsStatus));
         }
 
