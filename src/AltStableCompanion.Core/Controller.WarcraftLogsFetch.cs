@@ -28,7 +28,6 @@ public sealed partial class Controller
     // for a GUID only while it is the one it started with: an answer for the old choice is
     // dropped (Codex on #112).
     private readonly Dictionary<string, int> _logsSelection = new(StringComparer.Ordinal);
-    private bool _logsUnwritten;                        // under _logsCacheLock: a change the cache file or the addon has not got
     private readonly Lock _logsWriteLock = new();       // one writer of the cache file and the addon at a time, taken before _logsCacheLock
     private bool _logsFetching;                         // under _gate
     private Task? _logsFetch;
@@ -215,15 +214,14 @@ public sealed partial class Controller
                 new Dictionary<string, object?> { ["id"] = id });
             if (rankings.Status != WarcraftLogsStatus.Ok) { stopped = rankings; break; }
             var data = rankings.Data!.Value;
-            // The character's own field failed, or is not a character: a failure, and what was kept stays.
-            if (WarcraftLogsRankings.CharacterFailed(rankings.FieldErrors)
-                || (WarcraftLogsRankings.CharacterOf(data) is null && !WarcraftLogsRankings.NoCharacter(data)))
-            {
-                stopped = rankings with { Status = WarcraftLogsStatus.Failed, Problem = "its answer could not be read" };
-                break;
-            }
             if (WarcraftLogsRankings.CharacterOf(data) is not { } who)
             {
+                // No character with an error, or not a character: a failure, and what was kept stays.
+                if (!WarcraftLogsRankings.NoCharacter(data, rankings.FieldErrors))
+                {
+                    stopped = rankings with { Status = WarcraftLogsStatus.Failed, Problem = "its answer could not be read" };
+                    break;
+                }
                 // The id plainly answers no character: none, whatever was kept.
                 missing++;
                 lock (_logsCacheLock) if (Same()) _logsCache.Entries.Remove(guid);
@@ -300,8 +298,8 @@ public sealed partial class Controller
         if (answer.Status != WarcraftLogsStatus.Ok) return (null, answer);
         var data = answer.Data!.Value;
         if (WarcraftLogsRankings.CharacterOf(data) is { } c) return ((c.Id, c.Name), null);
-        // "None" only when said plainly; the character's field failing, or another shape, is a failure.
-        return !WarcraftLogsRankings.CharacterFailed(answer.FieldErrors) && WarcraftLogsRankings.NoCharacter(data)
+        // "None" only when said plainly; a null with an error under it, or another shape, is a failure.
+        return WarcraftLogsRankings.NoCharacter(data, answer.FieldErrors)
             ? (null, null)
             : (null, answer with { Status = WarcraftLogsStatus.Failed, Problem = "the lookup failed" });
     }
@@ -362,7 +360,6 @@ public sealed partial class Controller
                     }
                 }
             }
-            lock (_logsCacheLock) _logsUnwritten = problem is not null;
             return problem;
         }
     }
@@ -387,7 +384,9 @@ public sealed partial class Controller
 
     /// <summary>
     /// The override cleared: the alt's borrowed rankings go from the addon at once. Null when
-    /// written, else why not; pressed again, it writes again even though the override is gone.
+    /// written, else why not. With no override left it still writes the addon from the cache, so
+    /// pressing it again puts right a write that failed, even after a restart (Codex on #112);
+    /// an addon already right is not rewritten.
     /// </summary>
     public string? ClearLogsOverride(string guid)
     {
@@ -400,8 +399,7 @@ public sealed partial class Controller
                 _logsSelection[guid] = _logsSelection.GetValueOrDefault(guid) + 1;
                 what = "an override was cleared";
             }
-            else if (_logsUnwritten) what = "the rankings are written again";
-            else return null;
+            else what = "the rankings are written again";
         }
         return AfterOverride(what);
     }

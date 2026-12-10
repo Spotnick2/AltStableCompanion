@@ -185,14 +185,16 @@ public class WarcraftLogsRankingsTests
     [Fact]
     public void Only_a_plain_null_character_is_no_character()
     {
-        Assert.True(WarcraftLogsRankings.NoCharacter(FakeRankings.Data(FakeRankings.Lookup(null))));
-        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data(FakeRankings.Lookup(7001))));
-        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data("""{"data":{"characterData":null}}""")));
-        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data("""{"data":{"characterData":{"character":"7001"}}}""")));
-        Assert.True(WarcraftLogsRankings.CharacterFailed(new HashSet<string> { "characterData" }));
-        Assert.True(WarcraftLogsRankings.CharacterFailed(new HashSet<string> { "characterData.character" }));
-        Assert.False(WarcraftLogsRankings.CharacterFailed(new HashSet<string> { "characterData.character.z3001dps" }));
-        Assert.False(WarcraftLogsRankings.CharacterFailed(null));
+        var none = FakeRankings.Data(FakeRankings.Lookup(null));
+        Assert.True(WarcraftLogsRankings.NoCharacter(none, null));
+        Assert.True(WarcraftLogsRankings.NoCharacter(none, new HashSet<string> { "worldData.n3001" }));
+        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data(FakeRankings.Lookup(7001)), null));
+        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data("""{"data":{"characterData":null}}"""), null));
+        Assert.False(WarcraftLogsRankings.NoCharacter(FakeRankings.Data("""{"data":{"characterData":{"character":"7001"}}}"""), null));
+        // A null that comes with an error on it, above it or under it is no "no".
+        Assert.False(WarcraftLogsRankings.NoCharacter(none, new HashSet<string> { "characterData" }));
+        Assert.False(WarcraftLogsRankings.NoCharacter(none, new HashSet<string> { "characterData.character" }));
+        Assert.False(WarcraftLogsRankings.NoCharacter(none, new HashSet<string> { "characterData.character.canonicalID" }));
     }
 
     private static LogsTable T(int kills) => new(1, kills, [new LogsBoss(90001, "Boss One", kills)]);

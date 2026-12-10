@@ -340,6 +340,7 @@ public class WarcraftLogsFetchTests
             """{"data":{"characterData":{"character":null},"worldData":{}},"errors":[{"message":"x","path":["characterData","character"]}]}""",
             """{"data":{"characterData":null,"worldData":{}},"errors":[{"message":"x","path":["characterData"]}]}""",
             """{"data":{"characterData":{"character":{"name":"Aerin Testwood"}},"worldData":{}}}""",
+            """{"data":{"characterData":{"character":null},"worldData":{}},"errors":[{"message":"x","path":["characterData","character","canonicalID"]}]}""",
         })
         {
             wcl.Answers[7001] = answer;
@@ -355,6 +356,7 @@ public class WarcraftLogsFetchTests
             """{"data":{"characterData":{"character":null}},"errors":[{"message":"x","path":["characterData","character"]}]}""",
             """{"data":{"characterData":null},"errors":[{"message":"x","path":["characterData"]}]}""",
             """{"data":{"characterData":{"character":{"name":"Aerin Testwood"}}}}""",
+            """{"data":{"characterData":{"character":null}},"errors":[{"message":"x","path":["characterData","character","canonicalID"]}]}""",
         })
         {
             wcl.LookupAnswer = answer;
@@ -376,7 +378,7 @@ public class WarcraftLogsFetchTests
         using var t = new TempInstall();
         Roster(t);
         var wcl = new Wcl();
-        using var c = Started(t, wcl);
+        var c = Started(t, wcl);
         Assert.Null(c.SetLogsOverride(Found, "7002"));
         await c.FetchRankingsAsync();
         var data = new LogsFolder(t.Install.AddOnsDir).DataPath;
@@ -384,6 +386,11 @@ public class WarcraftLogsFetchTests
         using (new FileStream(data, FileMode.Open, FileAccess.Read, FileShare.Read))   // held: it cannot be replaced
             Assert.Equal(PassText.LogsAddonNotWritten, c.ClearLogsOverride(Found));
         Assert.True((bool)((Dictionary<object, object?>)Written(t)[Found]!)["borrowed"]!);   // the game still has them
+
+        // The app restarted before the retry: Clear still writes the addon from the cache.
+        c.Dispose();
+        using var again = Started(t, wcl, restart: true);
+        c = again;
         Assert.Null(c.ClearLogsOverride(Found));                                // pressed again: written now
         Assert.False(Written(t).ContainsKey(Found));
 

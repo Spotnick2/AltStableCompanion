@@ -131,22 +131,19 @@ public static class WarcraftLogsRankings
 
     /// <summary>
     /// Whether the answer says plainly that there is no such character: <c>characterData.character</c>
-    /// is null. Only that removes what was kept; a character of another shape is not a "no".
+    /// is null and no error is on <c>characterData</c> or anything under it. Only that removes what
+    /// was kept. A null that comes with an error is a failure, even one on a field of the
+    /// character: GraphQL nulls the character when a non-null field of it fails (Codex on #112).
+    /// A character of another shape is not a "no" either.
     /// </summary>
-    public static bool NoCharacter(JsonElement data) =>
+    public static bool NoCharacter(JsonElement data, IReadOnlySet<string>? fieldErrors) =>
         data.TryGetProperty("characterData", out var cd) && cd.ValueKind == JsonValueKind.Object
-        && cd.TryGetProperty("character", out var c) && c.ValueKind == JsonValueKind.Null;
+        && cd.TryGetProperty("character", out var c) && c.ValueKind == JsonValueKind.Null
+        && !Failed(fieldErrors, "characterData");
 
     /// <summary>Whether a field error is on <paramref name="path"/> or anything under it.</summary>
     public static bool Failed(IReadOnlySet<string>? fieldErrors, string path) =>
         fieldErrors is not null && fieldErrors.Any(f => f == path || f.StartsWith(path + ".", StringComparison.Ordinal));
-
-    /// <summary>
-    /// Whether the character itself failed: an error on <c>characterData</c> or its <c>character</c>,
-    /// not on a field under it. Its null is then a failure, not a "no" (Codex on #112).
-    /// </summary>
-    public static bool CharacterFailed(IReadOnlySet<string>? fieldErrors) =>
-        fieldErrors is not null && fieldErrors.Any(f => f is "characterData" or "characterData.character");
 
     /// <summary>A zone's name from a rankings answer's <c>worldData.n{zone}</c>, or null.</summary>
     public static string? ZoneName(JsonElement data, long zone) =>
