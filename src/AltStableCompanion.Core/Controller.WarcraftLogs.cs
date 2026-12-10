@@ -40,6 +40,7 @@ public sealed partial class Controller
             PublishWarcraftLogsState();
         }
         if (unreadable) _log?.Write("warcraft logs: the saved API client cannot be read by this Windows user; enter it again");
+        StartWarcraftLogsCache();
     }
 
     // Under _gate.

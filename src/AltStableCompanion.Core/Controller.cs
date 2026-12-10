@@ -57,6 +57,12 @@ public sealed record Snapshot(
 
     /// <summary>The player's own Warcraft Logs API client (#109): never the id or the secret, only where it stands.</summary>
     public ApiClientState WarcraftLogsClient { get; init; }
+
+    /// <summary>The rankings fetch (#109): running or not, and what the last one came to.</summary>
+    public LogsFetchState WarcraftLogsFetch { get; init; } = new();
+
+    /// <summary>Per GUID, what a portrait row says of its Warcraft Logs character (found, or the override's); absent: nothing.</summary>
+    public IReadOnlyDictionary<string, string> WarcraftLogsRows { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>
@@ -311,6 +317,7 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
         StopUpdater();
         StopArmory();
         StopSheets();
+        StopWarcraftLogs();
         Changed?.Invoke();
         return Task.Run(async () =>
         {
@@ -322,6 +329,8 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
             // A request in flight is cancelled with the worker.
             if (_armoryLoop is { } armory) await Task.WhenAny(armory, Task.Delay(TimeSpan.FromSeconds(5)));
             await WaitForSheetsAsync();
+            // A fetch in flight sends nothing more once stopping; its files are written whole or not at all.
+            if (_logsFetch is { } fetch) await Task.WhenAny(fetch, Task.Delay(TimeSpan.FromSeconds(5)));
             _log?.Write("stopped");
         });
     }
@@ -559,5 +568,6 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
         StopUpdater();
         StopArmory();
         StopSheets();
+        StopWarcraftLogs();
     }
 }

@@ -16,8 +16,12 @@ namespace AltStableCompanion.App;
 /// <param name="Thumbnail">The portrait, small; null for a row without one, or one that could
 ///   not be read this time. The same instance for the same file, so two lines compare equal.</param>
 /// <param name="CheckNow">The armory's hold keeps it from this character: the row offers to ask it now.</param>
+/// <param name="LogsLink">A Warcraft Logs client is saved: the row offers its Warcraft Logs character (#109).</param>
+/// <param name="LogsText">What the link says: the character found, the override, or the way to set one.</param>
+/// <param name="LogsEditing">The override's box is open on this row.</param>
 internal sealed record PortraitLine(string Name, string State, string Summary, string? Tooltip, bool Ready, bool Attention,
-    IImage? Thumbnail, bool Working = false, string? Guid = null, bool CheckNow = false)
+    IImage? Thumbnail, bool Working = false, string? Guid = null, bool CheckNow = false,
+    bool LogsLink = false, string? LogsText = null, bool LogsEditing = false)
 {
     public bool Quiet => !Attention;
     public bool HasSummary => Summary.Length > 0;
@@ -165,6 +169,15 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         SaveLogs = new Command(SaveLogsClient);
         TestLogs = new Command(TestLogsClient);
         RemoveLogs = new Command(() => NoteLogs(controller.RemoveWarcraftLogsClient()));
+        FetchLogs = new Command(() => _ = controller.FetchRankingsAsync());
+        EditLogsOverride = new Command<string>(EditOverride);
+        ApplyLogsOverride = new Command<string>(ApplyOverride);
+        ClearLogsOverride = new Command<string>(guid =>
+        {
+            controller.ClearLogsOverride(guid);
+            CloseOverride();
+        });
+        CancelLogsOverride = new Command(CloseOverride);
         OpenLogsClients = new Command(() => OpenUrl(PassText.WarcraftLogsClientsUrl));
         ConnectGoogle = new Command(() => controller.ConnectGoogle(uri => OpenUrl(uri.OriginalString)));
         CancelGoogle = new Command(controller.CancelGoogleConnect);
@@ -321,6 +334,57 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     private const string AskingLogs = "Asking Warcraft Logs...";
+
+    // ---- the rankings fetch and the per-alt override (#109)
+    public Command FetchLogs { get; }
+    public Command<string> EditLogsOverride { get; }
+    public Command<string> ApplyLogsOverride { get; }
+    public Command<string> ClearLogsOverride { get; }
+    public Command CancelLogsOverride { get; }
+
+    private LogsFetchState _logsFetch = new();
+    private IReadOnlyDictionary<string, string> _logsRows = new Dictionary<string, string>();
+    private string? _logsEditGuid;
+    private string _logsOverrideInput = "";
+    private string? _logsOverrideProblem;
+
+    public string? LogsFetchNote => _logsFetch.Running ? "Fetching rankings..." : _logsFetch.Note;
+    public bool HasLogsFetchNote => LogsFetchNote is not null;
+    public bool LogsFetchProblem => !_logsFetch.Running && _logsFetch.Problem;
+
+    public string LogsOverrideInput { get => _logsOverrideInput; set => Set(ref _logsOverrideInput, value); }
+
+    /// <summary>Why the pasted override was not taken, under its box.</summary>
+    public string? LogsOverrideProblem
+    {
+        get => _logsOverrideProblem;
+        private set { if (Set(ref _logsOverrideProblem, value)) Raise(nameof(HasLogsOverrideProblem)); }
+    }
+
+    public bool HasLogsOverrideProblem => _logsOverrideProblem is not null;
+
+    private void EditOverride(string guid)
+    {
+        _logsEditGuid = _logsEditGuid == guid ? null : guid;
+        LogsOverrideInput = "";
+        LogsOverrideProblem = null;
+        ShowRows(DateTime.Today);
+    }
+
+    private void ApplyOverride(string guid)
+    {
+        var problem = _controller.SetLogsOverride(guid, _logsOverrideInput);
+        if (problem is null) CloseOverride();
+        else LogsOverrideProblem = problem;
+    }
+
+    private void CloseOverride()
+    {
+        _logsEditGuid = null;
+        LogsOverrideInput = "";
+        LogsOverrideProblem = null;
+        ShowRows(DateTime.Today);
+    }
 
     private void TestLogsClient()
     {
@@ -1185,6 +1249,13 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
             if (_blizzardNote != "Asking Battle.net..." && now.BlizzardClient != _blizzardNoteFor) _blizzardNote = null;
             Raise(nameof(BlizzardStatus));
         }
+        if (!Equals(_logsFetch, now.WarcraftLogsFetch))
+        {
+            _logsFetch = now.WarcraftLogsFetch;
+            Raise(nameof(LogsFetchNote)); Raise(nameof(HasLogsFetchNote)); Raise(nameof(LogsFetchProblem));
+        }
+        FetchLogs.Enabled = !now.WarcraftLogsFetch.Running && shell.Install is not null && !shell.Stopping;
+        _logsRows = now.WarcraftLogsRows;
         if (Set(ref _logs, now.WarcraftLogsClient, nameof(LogsSaved)))
         {
             Raise(nameof(LogsEntering));
@@ -1276,7 +1347,15 @@ internal sealed class MainViewModel : ObservableObject, IDisposable
         {
             var failed = false;
             var thumbnail = cutouts is null ? null : _thumbnails.Get(cutouts, r, out failed);
-            return PortraitLine.From(r, today, thumbnail, failed);
+            var line = PortraitLine.From(r, today, thumbnail, failed);
+            return LogsSaved && r.Guid is { } guid
+                ? line with
+                {
+                    LogsLink = true,
+                    LogsText = _logsRows.TryGetValue(guid, out var said) ? said : PassText.LogsSetOverride,
+                    LogsEditing = guid == _logsEditGuid,
+                }
+                : line;
         }).ToList();
         if (!lines.SequenceEqual(_portraits)) Portraits = lines;
         // Only now, with the rows that showed them replaced.

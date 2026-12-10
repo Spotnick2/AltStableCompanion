@@ -337,9 +337,13 @@
             <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding LogsRemovable}">
               <Button Content="Test" Command="{Binding TestLogs}" IsVisible="{Binding LogsSaved}"
                       ToolTip.Tip="Ask Warcraft Logs for a token, the hour's points left and the raid zones" />
+              <Button Content="Fetch rankings now" Command="{Binding FetchLogs}" IsVisible="{Binding LogsSaved}"
+                      ToolTip.Tip="Find each character on Warcraft Logs and fetch its raid rankings into the AltStableLogs addon" />
               <Button Content="Remove" Command="{Binding RemoveLogs}" ToolTip.Tip="Forget the client" />
             </StackPanel>
             <TextBlock Text="{Binding LogsStatus}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding LogsFetchNote}" TextWrapping="Wrap" IsVisible="{Binding HasLogsFetchNote}"
+                       Classes.warn="{Binding LogsFetchProblem}" />
             <TextBlock Classes="dim" Text="{Binding LogsExplanation}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
@@ -650,7 +654,7 @@
               <DataTemplate x:DataType="app:PortraitLine">
                 <Border BorderBrush="{DynamicResource RimBrush}" BorderThickness="0,0,0,1" Padding="14,7"
                         ToolTip.Tip="{Binding Tooltip}">
-                  <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="2">
+                  <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="2">
                     <!-- The portrait, as the game draws it; the slot stays when there is none -->
                     <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="0" Classes="thumb">
                       <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
@@ -665,13 +669,35 @@
                     </StackPanel>
                     <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Summary}" IsVisible="{Binding HasSummary}"
                                Classes.dim="{Binding Quiet}" Classes.warn="{Binding Attention}" />
-                    <!-- Held by the enhancement hold: ask the armory now, past it. The click is the yes to its picture. -->
-                    <Button Grid.Row="2" Grid.Column="1" Classes="link" HorizontalAlignment="Left" Padding="0"
-                            IsVisible="{Binding CheckNow}"
-                            Content="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).CheckNowText}"
-                            Command="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).CheckArmoryFor}"
-                            CommandParameter="{Binding Guid}"
-                            ToolTip.Tip="Ask the armory for this character now, past the hold; a new picture is enhanced at once" />
+                    <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="14">
+                      <!-- Held by the enhancement hold: ask the armory now, past it. The click is the yes to its picture. -->
+                      <Button Classes="link" HorizontalAlignment="Left" Padding="0"
+                              IsVisible="{Binding CheckNow}"
+                              Content="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).CheckNowText}"
+                              Command="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).CheckArmoryFor}"
+                              CommandParameter="{Binding Guid}"
+                              ToolTip.Tip="Ask the armory for this character now, past the hold; a new picture is enhanced at once" />
+                      <!-- #109: the character's Warcraft Logs character, or the way to set another one (an override). -->
+                      <Button Classes="link" HorizontalAlignment="Left" Padding="0"
+                              IsVisible="{Binding LogsLink}"
+                              Content="{Binding LogsText}"
+                              Command="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).EditLogsOverride}"
+                              CommandParameter="{Binding Guid}"
+                              ToolTip.Tip="Use another Warcraft Logs character's rankings for this one (an override), or clear it" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" Margin="0,4,0,0"
+                                IsVisible="{Binding LogsEditing}">
+                      <TextBox Width="300" PlaceholderText="Warcraft Logs character address or id"
+                               Text="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).LogsOverrideInput}" />
+                      <Button Content="Use" Command="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).ApplyLogsOverride}"
+                              CommandParameter="{Binding Guid}" ToolTip.Tip="Use this Warcraft Logs character for this one; the next fetch asks for its rankings" />
+                      <Button Content="Clear" Command="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).ClearLogsOverride}"
+                              CommandParameter="{Binding Guid}" ToolTip.Tip="Back to this character's own: the borrowed rankings go at once" />
+                      <Button Content="Cancel" Command="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).CancelLogsOverride}" />
+                      <TextBlock Classes="warn" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="320"
+                                 Text="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).LogsOverrideProblem}"
+                                 IsVisible="{Binding $parent[ItemsControl].((app:MainViewModel)DataContext).HasLogsOverrideProblem}" />
+                    </StackPanel>
                   </Grid>
                 </Border>
               </DataTemplate>
