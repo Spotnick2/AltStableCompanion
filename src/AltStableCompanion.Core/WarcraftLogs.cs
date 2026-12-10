@@ -88,8 +88,9 @@ public sealed class WarcraftLogsApi(Func<HttpMessageHandler> handler, string ver
 
     /// <summary>
     /// Forever's raids, by the names the game gives them, and the names the API lists their
-    /// zones under (measured 2026-12-09: "Onyxia"). Several zones may carry a name: an older set,
-    /// "Complete Raid" ones. The ids are read from the API, never hard-coded.
+    /// zones under (measured 2026-12-09: "Onyxia"). Several zones carry each name: the live raids
+    /// are 3001-3003 (the first night's reports, #109); 3004-3006 answer "Unable to load rankings
+    /// data", and there are "Complete Raid" ones. The ids are read from the API, never hard-coded.
     /// </summary>
     public static readonly IReadOnlyList<(string Raid, string[] Zones)> ForeverRaids =
     [

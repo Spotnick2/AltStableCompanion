@@ -631,7 +631,8 @@ public sealed partial class Controller
         bool removed;
         lock (_gate)
         {
-            removed = _settings.BlizzardRemoved;
+            // In memory, or still on disk after a write that failed: either is cleared.
+            removed = _settings.BlizzardRemoved || _written.BlizzardRemoved;
             _blizzardClient = client;
             _blizzardUnreadable = false;
             _blizzardNotDeleted = false;
@@ -646,7 +647,7 @@ public sealed partial class Controller
         if (removed)
         {
             Save(s => s with { BlizzardRemoved = false }, quiet: true);
-            lock (_gate) unsaved = _saveOwed;
+            lock (_gate) unsaved = _written.BlizzardRemoved;
         }
         _log?.Write("armory: a Blizzard API client was saved");
         Changed?.Invoke();
@@ -664,13 +665,14 @@ public sealed partial class Controller
     public string? RemoveBlizzardClient()
     {
         var deleted = DeleteBlizzardClient();
-        bool removed;
-        lock (_gate) removed = _settings.BlizzardRemoved;
-        if (removed == deleted) Save(s => s with { BlizzardRemoved = !deleted }, quiet: true);
+        bool removed, written;
+        lock (_gate) (removed, written) = (_settings.BlizzardRemoved, _written.BlizzardRemoved);
+        // The marker as it should be, in memory and on disk (a write that failed left it behind).
+        if (removed == deleted || written == deleted) Save(s => s with { BlizzardRemoved = !deleted }, quiet: true);
         bool unsaved;
         lock (_gate)
         {
-            unsaved = _saveOwed;
+            unsaved = !_written.BlizzardRemoved;
             _blizzardClient = null;
             _blizzardUnreadable = false;
             _blizzardNotDeleted = !deleted;

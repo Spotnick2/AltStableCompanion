@@ -106,6 +106,9 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
     private bool _unreadOnDisk;                                // settings.json is still the file that could not be read
     private bool _saveOwed;                                    // the last write failed
     private string? _saveProblem;
+    // What the next start reads: the settings as last read or written. A removal marker is
+    // judged by this, not by _settings, which a failed write leaves ahead of the disk.
+    private Settings _written = new();
     private Log? _log;
     private ConvertPass? _pass;
     private Watcher? _watcher;
@@ -137,6 +140,7 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
     {
         _log = new Log(_dataDir);
         _settings = Settings.Load(_dataDir, out var unread);
+        _written = _settings;
         if (unread is not null)
         {
             // What the player chose is in a file that cannot be read. Deleting is the one
@@ -522,6 +526,7 @@ public sealed partial class Controller(StartupOptions options, Func<WowInstall?>
                 _unreadOnDisk = false;
             }
             _settings.Save(_dataDir);
+            _written = _settings;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

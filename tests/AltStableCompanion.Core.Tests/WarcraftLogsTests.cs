@@ -613,6 +613,40 @@ public class WarcraftLogsControllerTests
         }
     }
 
+    [Fact]
+    public void A_marker_left_on_disk_by_a_warned_save_is_cleared_by_the_next_save_even_after_a_remove()
+    {
+        using var t = new TempInstall();
+        var data = ArmoryWorkerTests.Data(t);
+        var file = WarcraftLogsClientStore.PathIn(data);
+        var settings = Path.Combine(data, "settings.json");
+        using (var c = Started(t, new FakeCdn(), saved: true))
+        {
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            Assert.NotNull(c.RemoveWarcraftLogsClient());
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.SetAttributes(settings, FileAttributes.ReadOnly);
+            try
+            {
+                Assert.Equal(PassText.ApiClientNotKept, c.SetWarcraftLogsClient("another-client", "another-secret"));
+                Assert.Null(c.RemoveWarcraftLogsClient());                 // deleted this time
+            }
+            finally
+            {
+                File.SetAttributes(settings, FileAttributes.Normal);
+            }
+            // No write in between: the marker is still on disk, and this Save clears it.
+            Assert.True(Settings.Load(data).WarcraftLogsRemoved);
+            Assert.Null(c.SetWarcraftLogsClient("third-client", "third-secret"));
+            Assert.False(Settings.Load(data).WarcraftLogsRemoved);
+        }
+        using (var c = Started(t, new FakeCdn(), restart: true))
+        {
+            Assert.Equal(ApiClientState.Saved, c.Current.WarcraftLogsClient);
+            Assert.Equal(new WarcraftLogsClient("third-client", "third-secret"), WarcraftLogsClientStore.Load(data, out _));
+        }
+    }
+
     // The client's file cannot be deleted, and File.Exists says it is not there (measured 2026-12-09).
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static IDisposable DeniedDelete(string data)

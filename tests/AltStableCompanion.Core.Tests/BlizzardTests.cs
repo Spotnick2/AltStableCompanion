@@ -654,13 +654,16 @@ public class ArmoryApiWorkerTests
         {
             Assert.Equal(PassText.ApiClientNotKept, c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
             Assert.Equal(ApiClientState.Saved, c.Current.BlizzardClient);
+            Assert.Null(c.RemoveBlizzardClient());                        // deleted this time
         }
         finally
         {
             File.SetAttributes(settings, FileAttributes.Normal);
         }
-        // Written once they can be: no warning for the next client.
+        // No write in between: the marker is still on disk, and the next Save clears it.
+        Assert.True(Settings.Load(ArmoryWorkerTests.Data(t)).BlizzardRemoved);
         Assert.Null(c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
+        Assert.False(Settings.Load(ArmoryWorkerTests.Data(t)).BlizzardRemoved);
     }
 
     [Fact]

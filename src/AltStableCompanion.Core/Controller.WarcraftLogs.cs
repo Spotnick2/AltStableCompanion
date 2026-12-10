@@ -74,7 +74,8 @@ public sealed partial class Controller
         bool removed;
         lock (_gate)
         {
-            removed = _settings.WarcraftLogsRemoved;
+            // In memory, or still on disk after a write that failed: either is cleared.
+            removed = _settings.WarcraftLogsRemoved || _written.WarcraftLogsRemoved;
             _logsClient = client;
             _logsUnreadable = false;
             _logsNotDeleted = false;
@@ -87,7 +88,7 @@ public sealed partial class Controller
         if (removed)
         {
             Save(s => s with { WarcraftLogsRemoved = false }, quiet: true);
-            lock (_gate) unsaved = _saveOwed;
+            lock (_gate) unsaved = _written.WarcraftLogsRemoved;
         }
         _log?.Write("warcraft logs: an API client was saved");
         Changed?.Invoke();
@@ -104,13 +105,14 @@ public sealed partial class Controller
     public string? RemoveWarcraftLogsClient()
     {
         var deleted = DeleteWarcraftLogsClient();
-        bool removed;
-        lock (_gate) removed = _settings.WarcraftLogsRemoved;
-        if (removed == deleted) Save(s => s with { WarcraftLogsRemoved = !deleted }, quiet: true);
+        bool removed, written;
+        lock (_gate) (removed, written) = (_settings.WarcraftLogsRemoved, _written.WarcraftLogsRemoved);
+        // The marker as it should be, in memory and on disk (a write that failed left it behind).
+        if (removed == deleted || written == deleted) Save(s => s with { WarcraftLogsRemoved = !deleted }, quiet: true);
         bool unsaved;
         lock (_gate)
         {
-            unsaved = _saveOwed;
+            unsaved = !_written.WarcraftLogsRemoved;
             _logsClient = null;
             _logsUnreadable = false;
             _logsNotDeleted = !deleted;
