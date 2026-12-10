@@ -17,6 +17,7 @@ the cutouts the addon's Roster scene draws your characters with.
 | **Portraits from the armory** (a setting in this app) | Takes each character's picture from Blizzard's armory website, with no capture | No: the app asks you once |
 | **Enhanced portraits** (a setting in this app) | Asks the Codex CLI on your PC for a nicer picture of each portrait | No: off by default, and it uses your ChatGPT account's usage |
 | **Google Sheet** (a setting in this app) | Writes your characters, their skills, reputations and gear into a spreadsheet in your Google Drive | No: off until you connect |
+| **Warcraft Logs** (a setting in this app) | Raid rankings for AltStable's Raids page, coming; for now, sets up and tests your own Warcraft Logs client | No: nothing is sent until you press Test |
 
 ## Install
 
@@ -289,6 +290,28 @@ closed after a new save (see above), to `oauth2.googleapis.com` (the sign-in),
 spreadsheet it made, and whether it is in the trash), carrying the fields listed above and
 nothing else. Each export also reads back the app's own Data tab.
 
+## Warcraft Logs (optional)
+
+Your alts' raid rankings from [Warcraft Logs](https://forever.warcraftlogs.com), for
+AltStable's Raids page, are on their way. This version only sets up the Warcraft Logs client
+they need, and tests it.
+
+- **Your own Warcraft Logs API client.** Sign in at `forever.warcraftlogs.com` (Forever's own
+  Warcraft Logs, not `www`), create an API client with any name (no redirect URL is needed),
+  then on your profile, in the **Web API** section, click **Use New Limits**: the Forever API
+  refuses every request from a client without it. Paste the client's ID and secret under
+  Settings → **Warcraft Logs**, and press **Save**. Saving sends nothing.
+- **Test** asks Warcraft Logs for a token, then how many of the hour's points the client has
+  left, and which zones it lists for Barrow Deeps, Hyjal Summit and Onyxia's Lair. Nothing
+  about your characters is sent. If the client was not opted in, Test says so. **Remove**
+  forgets the client.
+- It is kept like the Blizzard client: encrypted for your Windows user
+  (`warcraftlogs-client.bin` in the app's folder), never shown again, written to the log or
+  put in diagnostics.
+- What leaves your PC, only when you press Test: the client ID and secret to
+  `forever.warcraftlogs.com/oauth/token`, for a token; then one question to
+  `forever.warcraftlogs.com/api/v2/client`.
+
 ## Updates
 
 **Help → About** says which version this is. **Check for updates** asks GitHub for the
@@ -311,8 +334,9 @@ the one it is. **Help → About** is the authority on what is running.
 
 ## What it touches
 
-No network access, except the four things you ask for: portraits from the armory,
-enhanced portraits and the Google Sheet, which you switch on, and the update check.
+No network access, except the five things you ask for: portraits from the armory,
+enhanced portraits and the Google Sheet, which you switch on, the update check, and the
+Warcraft Logs Test.
 
 It touches only (the [privacy policy](PRIVACY.md) has what it sends where, and what it does
 with your Google data):

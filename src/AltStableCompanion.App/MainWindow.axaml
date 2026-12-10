@@ -319,6 +319,31 @@
           </StackPanel>
         </Border>
 
+        <!-- Warcraft Logs (#109): the player's own API client, typed once and never shown again.
+             For now only Test sends anything. The words are Core's (PassText.WarcraftLogsExplanation). -->
+        <Border BorderBrush="{DynamicResource RimBrush}" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Warcraft Logs (optional)" FontWeight="SemiBold" />
+            <StackPanel Spacing="6" IsVisible="{Binding LogsEntering}">
+              <TextBox Text="{Binding LogsClientId}" PlaceholderText="Client ID" Width="320" HorizontalAlignment="Left" />
+              <TextBox Text="{Binding LogsClientSecret}" PlaceholderText="Client secret" PasswordChar="*" Width="320" HorizontalAlignment="Left" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Save" Command="{Binding SaveLogs}"
+                        ToolTip.Tip="Keep the client for this Windows user; it is not shown again, and nothing is sent" />
+                <Button Content="Get a client..." Command="{Binding OpenLogsClients}"
+                        ToolTip.Tip="Warcraft Logs' API clients page, in the browser" />
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding LogsRemovable}">
+              <Button Content="Test" Command="{Binding TestLogs}" IsVisible="{Binding LogsSaved}"
+                      ToolTip.Tip="Ask Warcraft Logs for a token, the hour's points left and the raid zones" />
+              <Button Content="Remove" Command="{Binding RemoveLogs}" ToolTip.Tip="Forget the client" />
+            </StackPanel>
+            <TextBlock Text="{Binding LogsStatus}" TextWrapping="Wrap" />
+            <TextBlock Classes="dim" Text="{Binding LogsExplanation}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
         <!-- The one thing that leaves this PC, off unless chosen. Every word here is Core's
              (PassText.EnhanceExplanation) and says only what the code does. -->
         <Border BorderBrush="{DynamicResource RimBrush}" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0">

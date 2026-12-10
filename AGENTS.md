@@ -103,6 +103,9 @@ changes says `-dirty` in its version.
   asked once, never defaulted: GETs of `render.worldofwarcraft.com` only, one at a time,
   conditional; with the player's OWN Battle.net client, also a token from `oauth.battle.net`
   and profile GETs of `us.api.blizzard.com`, the client kept with DPAPI and never logged),
+  the Warcraft Logs client (#109: the player's OWN client, kept with DPAPI and never logged;
+  for now only a press of Test sends anything - a token from `forever.warcraftlogs.com/oauth/token`,
+  then one GraphQL query to `forever.warcraftlogs.com/api/v2/client` naming no character),
   the Google Sheet export (#82: off until the player presses Connect; the sign-in through the
   browser, then `oauth2.googleapis.com` for tokens and revoke, `sheets.googleapis.com` for
   the spreadsheet the app created and `www.googleapis.com` (Drive) to find it again and see

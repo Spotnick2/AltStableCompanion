@@ -250,7 +250,7 @@ public class ArmoryApiWorkerTests
         var folder = new CutoutFolder(t.Install.CutoutAddonDir);
         Until(() => folder.ArmoryRenders().ContainsKey(A), "the render of a character this PC saw at level 9");
         lock (cdn.Requests) Assert.Equal(AUrl, cdn.Requests.Last(q => new Uri(q.Url).Host == Armory.Host).Url);
-        Assert.Equal(BlizzardClientState.Saved, c.Current.BlizzardClient);
+        Assert.Equal(ApiClientState.Saved, c.Current.BlizzardClient);
         c.CheckArmoryNow();                                           // the API too, at once
         Until(() => Profiles(cdn) == 2, "the API asked again");
 
@@ -271,7 +271,7 @@ public class ArmoryApiWorkerTests
         Until(() => c.Current.Shell.Report is not null, "the first pass");
         Thread.Sleep(1500);
         Assert.Equal(0, cdn.Count);
-        Assert.Equal(BlizzardClientState.None, c.Current.BlizzardClient);
+        Assert.Equal(ApiClientState.None, c.Current.BlizzardClient);
     }
 
     [Fact]
@@ -343,7 +343,7 @@ public class ArmoryApiWorkerTests
         Thread.Sleep(2500);
         Assert.Equal(0, Renders(cdn));                                // its level 10 was not kept
         Assert.False(File.Exists(BlizzardClientStore.PathIn(ArmoryWorkerTests.Data(t))));
-        Assert.Equal(BlizzardClientState.None, c.Current.BlizzardClient);
+        Assert.Equal(ApiClientState.None, c.Current.BlizzardClient);
     }
 
     [Fact]
@@ -359,7 +359,7 @@ public class ArmoryApiWorkerTests
                 : new HttpResponseMessage(HttpStatusCode.Forbidden),
         };
         using var c = Started(t, cdn);
-        Until(() => c.Current.BlizzardClient == BlizzardClientState.Refused, "the refusal");
+        Until(() => c.Current.BlizzardClient == ApiClientState.Refused, "the refusal");
         Until(() => Renders(cdn) == 2, "both characters asked of the CDN");
         c.SetArmoryRemake(8, inDays: true);                                     // another look: the API stays off
         Thread.Sleep(1500);
@@ -368,7 +368,7 @@ public class ArmoryApiWorkerTests
 
         refuse = false;
         Assert.Equal("Battle.net accepted the client.", await c.TestBlizzardClientAsync());
-        Assert.Equal(BlizzardClientState.Saved, c.Current.BlizzardClient);
+        Assert.Equal(ApiClientState.Saved, c.Current.BlizzardClient);
         Until(() => Profiles(cdn) == 2, "both characters asked of the API");
     }
 
@@ -407,7 +407,7 @@ public class ArmoryApiWorkerTests
         var cdn = new FakeCdn();
         using var c = Started(t, cdn, saved: false);
         Until(() => Renders(cdn) == 1, "the CDN look");
-        Assert.Equal(BlizzardClientState.Unreadable, c.Current.BlizzardClient);
+        Assert.Equal(ApiClientState.Unreadable, c.Current.BlizzardClient);
         Assert.Equal(1, cdn.Count);
     }
 
@@ -564,9 +564,9 @@ public class ArmoryApiWorkerTests
         {
             Until(() => Renders(cdn) == 1, "the first look, with the API");
             File.SetAttributes(file, FileAttributes.ReadOnly);
-            Assert.Equal(PassText.BlizzardState(BlizzardClientState.NotDeleted), c.RemoveBlizzardClient());
+            Assert.Equal(PassText.BlizzardState(ApiClientState.NotDeleted), c.RemoveBlizzardClient());
             Assert.True(File.Exists(file));
-            Assert.Equal(BlizzardClientState.NotDeleted, c.Current.BlizzardClient);
+            Assert.Equal(ApiClientState.NotDeleted, c.Current.BlizzardClient);
             Assert.True(Settings.Load(ArmoryWorkerTests.Data(t)).BlizzardRemoved);
             c.CheckArmoryNow();
             Until(() => Renders(cdn) == 2, "a look without it");
@@ -584,7 +584,7 @@ public class ArmoryApiWorkerTests
         using (var c = Restart())
         {
             Until(() => Renders(cdn) == 3, "the look at the next start");
-            Assert.Equal(BlizzardClientState.NotDeleted, c.Current.BlizzardClient);
+            Assert.Equal(ApiClientState.NotDeleted, c.Current.BlizzardClient);
             Assert.Equal(1, Profiles(cdn));
             Assert.Contains("Blizzard API client removed, its file not deleted", File.ReadAllText(c.SaveDiagnostics(Path.Combine(t.Root, "out"), t.Root)));
         }
@@ -593,7 +593,7 @@ public class ArmoryApiWorkerTests
         using (var c = Restart())
         {
             Until(() => !File.Exists(file), "the file deleted at the start");
-            Assert.Equal(BlizzardClientState.None, c.Current.BlizzardClient);
+            Assert.Equal(ApiClientState.None, c.Current.BlizzardClient);
             Assert.False(Settings.Load(ArmoryWorkerTests.Data(t)).BlizzardRemoved);
 
             // Saving a client, or a Remove that deletes the file, ends it too.
@@ -609,13 +609,61 @@ public class ArmoryApiWorkerTests
             NotDeleted();
             Assert.Null(c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
             Assert.False(Removed());
-            Assert.Equal(BlizzardClientState.Saved, c.Current.BlizzardClient);
+            Assert.Equal(ApiClientState.Saved, c.Current.BlizzardClient);
             NotDeleted();
             Assert.Null(c.RemoveBlizzardClient());
             Assert.False(Removed());
             Assert.False(File.Exists(file));
-            Assert.Equal(BlizzardClientState.None, c.Current.BlizzardClient);
+            Assert.Equal(ApiClientState.None, c.Current.BlizzardClient);
         }
+    }
+
+    [Fact]
+    public void A_remove_that_can_neither_delete_the_file_nor_save_the_settings_says_so()
+    {
+        using var t = new TempInstall();
+        var file = BlizzardClientStore.PathIn(ArmoryWorkerTests.Data(t));
+        var settings = Path.Combine(ArmoryWorkerTests.Data(t), "settings.json");
+        using var c = Started(t, new FakeCdn());
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        File.SetAttributes(settings, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Equal(PassText.ApiClientNotRemoved(BlizzardClientStore.FileName), c.RemoveBlizzardClient());
+            Assert.Equal(ApiClientState.NotDeleted, c.Current.BlizzardClient);
+        }
+        finally
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.SetAttributes(settings, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void A_client_saved_while_the_settings_still_say_the_last_one_is_removed_is_said_at_risk()
+    {
+        using var t = new TempInstall();
+        var file = BlizzardClientStore.PathIn(ArmoryWorkerTests.Data(t));
+        var settings = Path.Combine(ArmoryWorkerTests.Data(t), "settings.json");
+        using var c = Started(t, new FakeCdn());
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        Assert.Equal(PassText.BlizzardState(ApiClientState.NotDeleted), c.RemoveBlizzardClient());
+        File.SetAttributes(file, FileAttributes.Normal);
+        File.SetAttributes(settings, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Equal(PassText.ApiClientNotKept, c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
+            Assert.Equal(ApiClientState.Saved, c.Current.BlizzardClient);
+            Assert.Null(c.RemoveBlizzardClient());                        // deleted this time
+        }
+        finally
+        {
+            File.SetAttributes(settings, FileAttributes.Normal);
+        }
+        // No write in between: the marker is still on disk, and the next Save clears it.
+        Assert.True(Settings.Load(ArmoryWorkerTests.Data(t)).BlizzardRemoved);
+        Assert.Null(c.SetBlizzardClient(FakeBattleNet.Client.Id, FakeBattleNet.Client.Secret));
+        Assert.False(Settings.Load(ArmoryWorkerTests.Data(t)).BlizzardRemoved);
     }
 
     [Fact]

@@ -510,8 +510,8 @@ public sealed partial class Controller
     private void PublishBlizzardState()
     {
         var state = _blizzardClient is null
-            ? (_blizzardNotDeleted ? BlizzardClientState.NotDeleted : _blizzardUnreadable ? BlizzardClientState.Unreadable : BlizzardClientState.None)
-            : _blizzardRefused ? BlizzardClientState.Refused : BlizzardClientState.Saved;
+            ? (_blizzardNotDeleted ? ApiClientState.NotDeleted : _blizzardUnreadable ? ApiClientState.Unreadable : ApiClientState.None)
+            : _blizzardRefused ? ApiClientState.Refused : ApiClientState.Saved;
         _current = _current with { BlizzardClient = state };
     }
 
@@ -631,7 +631,8 @@ public sealed partial class Controller
         bool removed;
         lock (_gate)
         {
-            removed = _settings.BlizzardRemoved;
+            // In memory, or still on disk after a write that failed: either is cleared.
+            removed = _settings.BlizzardRemoved || _written.BlizzardRemoved;
             _blizzardClient = client;
             _blizzardUnreadable = false;
             _blizzardNotDeleted = false;
@@ -642,11 +643,18 @@ public sealed partial class Controller
             PublishBlizzardState();
         }
         _blizzard?.Forget();
-        if (removed) Save(s => s with { BlizzardRemoved = false }, quiet: true);
+        var unsaved = false;
+        if (removed)
+        {
+            Save(s => s with { BlizzardRemoved = false }, quiet: true);
+            lock (_gate) unsaved = _written.BlizzardRemoved;
+        }
         _log?.Write("armory: a Blizzard API client was saved");
         Changed?.Invoke();
         WakeArmory();
-        return null;
+        // The settings on disk still say the old client is removed: the next start would delete
+        // this one, until they are written (each pass tries again). Said, not taken for success.
+        return unsaved ? PassText.ApiClientNotKept : null;
     }
 
     /// <summary>
@@ -657,11 +665,14 @@ public sealed partial class Controller
     public string? RemoveBlizzardClient()
     {
         var deleted = DeleteBlizzardClient();
-        bool removed;
-        lock (_gate) removed = _settings.BlizzardRemoved;
-        if (removed == deleted) Save(s => s with { BlizzardRemoved = !deleted }, quiet: true);
+        bool removed, written;
+        lock (_gate) (removed, written) = (_settings.BlizzardRemoved, _written.BlizzardRemoved);
+        // The marker as it should be, in memory and on disk (a write that failed left it behind).
+        if (removed == deleted || written == deleted) Save(s => s with { BlizzardRemoved = !deleted }, quiet: true);
+        bool unsaved;
         lock (_gate)
         {
+            unsaved = !_written.BlizzardRemoved;
             _blizzardClient = null;
             _blizzardUnreadable = false;
             _blizzardNotDeleted = !deleted;
@@ -672,7 +683,8 @@ public sealed partial class Controller
         _blizzard?.Forget();
         _log?.Write(deleted ? "armory: the Blizzard API client was removed" : "armory: the Blizzard API client is no longer used; its file is still there");
         Changed?.Invoke();
-        return deleted ? null : PassText.BlizzardState(BlizzardClientState.NotDeleted);
+        // Neither the file deleted nor the settings saved: nothing stops the next start using it.
+        return deleted ? null : unsaved ? PassText.ApiClientNotRemoved(BlizzardClientStore.FileName) : PassText.BlizzardState(ApiClientState.NotDeleted);
     }
 
     private bool DeleteBlizzardClient()

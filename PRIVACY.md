@@ -23,8 +23,9 @@ Only on your PC:
 
 - **`%APPDATA%\AltStableCompanion`**: its settings, its log, the armory and enhanced
   pictures it keeps for each character, and - only if you set them up - your Blizzard API
-  client and your Google sign-in. Those two are encrypted for your Windows user (Windows
-  DPAPI), never written to the log, and never included in a diagnostics file. With the
+  client, your Warcraft Logs API client and your Google sign-in. Those three are encrypted
+  for your Windows user (Windows DPAPI), never written to the log, and never included in a
+  diagnostics file. With the
   Google Sheet, the settings also hold your spreadsheet's ID and address.
 - **The game's `Interface\AddOns\AltStableCutouts` folder**: the portraits it makes for the
   game (`.tga` pictures, each with a small `.json` file describing it).
@@ -41,6 +42,7 @@ Nothing, except for the features you turn on or press:
 | --- | --- | --- |
 | Portraits from the armory | `render.worldofwarcraft.com` (Blizzard) | a request for each character's picture, by the number in its GUID |
 | Your own Blizzard API client | `oauth.battle.net`, `us.api.blizzard.com` (Blizzard) | your client's ID and secret, to the first only, for a token; then one request per character, naming it |
+| Your own Warcraft Logs API client, when you press Test | `forever.warcraftlogs.com` (Warcraft Logs) | your client's ID and secret, to `/oauth/token` only, for a token; then one question to `/api/v2/client` for the hour's points left and the raid zones; nothing about your characters |
 | Enhanced portraits | the Codex CLI on your PC, which sends it to OpenAI under the ChatGPT account it is signed in to | each portrait to redraw, with a prompt naming the character's gender, race and class and the art style you chose |
 | Codex model list (with enhanced portraits on, or when you open the list) | the Codex CLI on your PC (`codex debug models`), which may refresh it from OpenAI under the ChatGPT account it is signed in to | a request for the models your account is offered; nothing about your characters |
 | Check for updates | `api.github.com`, `github.com` | a request for this project's list of releases; the new version's file when you press Update now |

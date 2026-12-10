@@ -1,6 +1,4 @@
-using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -10,9 +8,8 @@ namespace AltStableCompanion.Core;
 public sealed record BlizzardClient(string Id, string Secret);
 
 /// <summary>
-/// The client, kept with DPAPI for this Windows user in the data folder. Never shown again once
-/// saved, never logged, never in diagnostics. A file this user cannot decrypt (a data folder
-/// copied from another Windows account) reads as unreadable: "enter your client again", and the
+/// The client, kept with DPAPI for this Windows user in the data folder (<see cref="ApiClientFile"/>).
+/// A file this user cannot decrypt reads as unreadable: "enter your client again", and the
 /// armory carries on without it.
 /// </summary>
 public static class BlizzardClientStore
@@ -23,45 +20,12 @@ public static class BlizzardClientStore
     public static string PathIn(string dataDir) => Path.Combine(dataDir, FileName);
 
     /// <summary>The client, or null: none saved, or <paramref name="unreadable"/>.</summary>
-    public static BlizzardClient? Load(string dataDir, out bool unreadable)
-    {
-        unreadable = false;
-        var path = PathIn(dataDir);
-        try
-        {
-            if (!File.Exists(path)) return null;
-            if (!OperatingSystem.IsWindows()) { unreadable = true; return null; }
-            var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), Entropy, DataProtectionScope.CurrentUser);
-            var saved = JsonSerializer.Deserialize<Saved>(plain);
-            if (saved is { Id: { Length: > 0 } id, Secret: { Length: > 0 } secret }) return new BlizzardClient(id, secret);
-            unreadable = true;
-            return null;
-        }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            unreadable = true;
-            return null;
-        }
-    }
+    public static BlizzardClient? Load(string dataDir, out bool unreadable) =>
+        ApiClientFile.Load(PathIn(dataDir), Entropy, out unreadable) is { } c ? new BlizzardClient(c.Id, c.Secret) : null;
 
-    public static void Save(string dataDir, BlizzardClient client)
-    {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("the client is kept with Windows' DPAPI");
-        Directory.CreateDirectory(dataDir);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(new Saved(client.Id, client.Secret));
-        var path = PathIn(dataDir);
-        var tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser));
-        File.Move(tmp, path, overwrite: true);
-    }
+    public static void Save(string dataDir, BlizzardClient client) => ApiClientFile.Save(PathIn(dataDir), Entropy, client.Id, client.Secret);
 
-    public static void Remove(string dataDir)
-    {
-        var path = PathIn(dataDir);
-        if (File.Exists(path)) File.Delete(path);
-    }
-
-    private sealed record Saved(string Id, string Secret);
+    public static void Remove(string dataDir) => ApiClientFile.Remove(PathIn(dataDir));
 }
 
 public enum BlizzardStatus
@@ -227,30 +191,6 @@ public sealed class BlizzardApi(Func<HttpMessageHandler> handler, string version
     }
 
     // Each URL is built here from the two hosts and an escaped name: nothing else can be asked.
-    private async Task<(int Code, byte[]? Body, TimeSpan? RetryAfter, string? Problem)> SendAsync(HttpRequestMessage request, CancellationToken ct)
-    {
-        request.Headers.UserAgent.ParseAdd("AltStableCompanion/" + ArmoryClient.SafeVersion(version));
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(Timeout);
-        using var http = new HttpClient(handler(), disposeHandler: true) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
-        try
-        {
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            var code = (int)response.StatusCode;
-            var retry = ArmoryClient.RetryAfter(response, response.Headers.Date);
-            if (code != (int)HttpStatusCode.OK) return (code, null, retry, null);
-            if (response.Content.Headers.ContentLength is > MaxBytes) return (0, null, null, "the answer is too big");
-            var body = await ArmoryClient.ReadCapped(response.Content, MaxBytes, deadline.Token);
-            return body is null ? (0, null, null, "the answer is too big") : (code, body, null, null);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return (0, null, null, $"no answer within {Timeout.TotalSeconds:0} seconds");
-        }
-        catch (HttpRequestException ex)
-        {
-            // The message names the host at most: never a header.
-            return (0, null, null, ex.Message);
-        }
-    }
+    private Task<(int Code, byte[]? Body, TimeSpan? RetryAfter, string? Problem)> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+        ApiHttp.SendAsync(handler, version, request, MaxBytes, Timeout, ct);
 }

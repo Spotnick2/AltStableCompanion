@@ -6,6 +6,15 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+### Added
+
+- **Warcraft Logs (#109), the first step:** Settings keeps your own Warcraft Logs API client
+  (for Forever, at `forever.warcraftlogs.com`), encrypted for your Windows user like the
+  Blizzard one. **Test** asks for a token, then shows the points the client has left this
+  hour and the zones Warcraft Logs lists for Barrow Deeps, Hyjal Summit and Onyxia's Lair.
+  A client not opted into the new API limits is told where to do it. The raid rankings
+  themselves come later.
+
 ## [1.5.1]
 
 The Codex model in Settings is a list of the models Codex offers your account.
