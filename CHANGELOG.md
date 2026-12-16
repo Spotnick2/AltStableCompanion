@@ -6,9 +6,14 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+## [1.6.0]
+
+Your characters' raid rankings from Warcraft Logs, on AltStable's Raids page. Needs AltStable
+1.26.0 or later, and your own free Warcraft Logs API client.
+
 ### Added
 
-- **Warcraft Logs (#109), the first step:** Settings keeps your own Warcraft Logs API client
+- **Your own Warcraft Logs client (#109):** Settings keeps your Warcraft Logs API client
   (for Forever, at `forever.warcraftlogs.com`), encrypted for your Windows user like the
   Blizzard one. **Test** asks for a token, then shows the points the client has left this
   hour and the zones Warcraft Logs lists for Barrow Deeps, Hyjal Summit and Onyxia's Lair.
@@ -16,7 +21,7 @@ version's section, as it stands here, for the notes of its GitHub Release.
 - **Warcraft Logs raid rankings (#109):** with a client saved, the app finds each of your
   characters on Warcraft Logs (by name, ruleset and region) and fetches its rankings in
   Onyxia's Lair, Hyjal Summit and Barrow Deeps, as damage, healing and tank, into a new
-  generated addon, `AltStableLogs`, for AltStable's Raids page. It fetches once after the
+  generated addon, `AltStableLogs`, for the Raids page's Performance view. It fetches once after the
   game closes, and when you press **Fetch rankings now**. The first time, restart the game
   so it loads the new addon.
 - **An override per character:** a row's **Warcraft Logs...** link takes another Warcraft

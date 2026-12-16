@@ -13,7 +13,7 @@ the cutouts the addon's Roster scene draws your characters with.
 | Piece | What it is | Do you need it? |
 |---|---|---|
 | **AltStable** (the addon) | Tracks and compares your characters in the game | Yes. It is useful on its own |
-| **AltStable Companion** (this app) | Turns your `/alts portrait` captures into Roster portraits | Only for portraits in the Roster |
+| **AltStable Companion** (this app) | Turns your `/alts portrait` captures into Roster portraits, and fetches raid rankings | Only for portraits in the Roster, or raid rankings |
 | **Portraits from the armory** (a setting in this app) | Takes each character's picture from Blizzard's armory website, with no capture | No: the app asks you once |
 | **Enhanced portraits** (a setting in this app) | Asks the Codex CLI on your PC for a nicer picture of each portrait | No: off by default, and it uses your ChatGPT account's usage |
 | **Google Sheet** (a setting in this app) | Writes your characters, their skills, reputations and gear into a spreadsheet in your Google Drive | No: off until you connect |
@@ -293,8 +293,9 @@ nothing else. Each export also reads back the app's own Data tab.
 ## Warcraft Logs (optional)
 
 Your alts' raid rankings from [Warcraft Logs](https://forever.warcraftlogs.com), for
-AltStable's Raids page: the app fetches them with your own Warcraft Logs client and writes
-them into a small generated addon, `AltStableLogs`, beside AltStable.
+AltStable's Raids page (its **Performance** view, in AltStable 1.26.0 or later): the app
+fetches them with your own Warcraft Logs client and writes them into a small generated addon,
+`AltStableLogs`, beside AltStable.
 
 - **Your own Warcraft Logs API client.** Sign in at `forever.warcraftlogs.com` (Forever's own
   Warcraft Logs, not `www`), create an API client with any name (no redirect URL is needed),
