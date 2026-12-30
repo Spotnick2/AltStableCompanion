@@ -579,7 +579,7 @@ public class PassTextTests
         // #33: the pass that created the folder said "restart"; the next one, before the restart,
         // said only "Reload" - and a /reload shows nothing until WoW has been restarted once. The
         // notice goes only when dismissed, so the restart is offered as a condition, not a fact.
-        const string Owed = "If WoW has not been restarted since your first portrait, quit it completely and start it again once. ";
+        const string Owed = "If WoW has not been restarted since this app added its AltStableCutouts addon, quit it completely and start it again once. ";
         Assert.Equal(("Portrait written: Name 1", Owed + "Otherwise, /reload to see it."), PassText.Balloon(Report(written: 1), restartOwed: true));
         Assert.Equal(("3 portraits written", Owed + "Otherwise, /reload to see them."), PassText.Balloon(Report(written: 3), restartOwed: true));
         // The pass that created the folder knows: a restart, no condition.

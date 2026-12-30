@@ -6,6 +6,12 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+### Changed
+
+- **The `AltStableCutouts` addon is made at the app's first check**, not with the first portrait,
+  once AltStable is installed. The one game restart can come first, so your first portrait shows
+  after a `/reload`, and AltStable can tell that you use the app.
+
 ## [1.6.0]
 
 Your characters' raid rankings from Warcraft Logs, on AltStable's Raids page. Needs AltStable
