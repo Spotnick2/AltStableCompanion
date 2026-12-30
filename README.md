@@ -46,10 +46,10 @@ The app finds your game folder by itself. **Settings** shows which one it chose;
 2. Accept the **reload** the addon offers, or type `/reload`. The capture is only saved
    to disk on a reload or logout, and that is when this app sees it.
 3. Within seconds the app writes the portrait and says so.
-4. **Once, after installing the app: quit the game completely and start it again.** WoW only
-   discovers a new addon folder (`AltStableCutouts`, which the app creates at its first check)
-   when it starts. A `/reload` is not enough for that; the app's window says so too. If you
-   already restarted the game since then, `/reload` shows the portrait.
+4. **Once, after the app has added its `AltStableCutouts` addon to the game: quit the game
+   completely and start it again.** The app adds it at its first check, and its window then asks
+   for the restart: WoW only discovers a new addon folder when it starts, so a `/reload` is not
+   enough. If you already restarted the game after that, `/reload` shows the portrait.
 
 From then on, every new portrait shows after a `/reload`. Capture again whenever your
 character's look changes; the spyglass button glows when a new portrait is due.
@@ -392,7 +392,8 @@ menu.
   Is the app running, and not paused (tray menu: **Process new captures automatically**)?
   The window's headline and the list say what happened to each capture.
 - **The portrait is written but the game does not show it.** If you haven't restarted
-  the game since installing the app, quit it completely and start it again. Otherwise `/reload`.
+  the game since the app added its `AltStableCutouts` addon, quit it completely and start it
+  again. Otherwise `/reload`.
 - **The app is watching the wrong game.** Left to itself, it picks the game AltStable is
   installed in, and says so on the dashboard when AltStable is in another game too.
   Settings → **Browse...** and choose the game
