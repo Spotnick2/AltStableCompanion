@@ -699,7 +699,27 @@ public class ConvertPassTests
     }
 
     [Fact]
-    public void With_nothing_to_convert_no_addon_folder_is_created()
+    public void With_AltStable_installed_the_first_check_makes_the_addon_empty()
+    {
+        using var t = new TempInstall();
+        Directory.CreateDirectory(Path.Combine(t.Install.AddOnsDir, "AltStable"));
+        File.WriteAllText(Path.Combine(t.Install.AddOnsDir, "AltStable", "AltStable.toc"), "## Interface: 16001\n");
+        t.WriteStore("1#1", "AltStablePortraits = nil\n");
+        var pass = new ConvertPass(t.Install, new ConvertOptions());
+
+        var report = pass.Run();
+        Assert.True(report.FolderCreated);
+        Assert.Empty(report.Written);
+        Assert.Null(PassText.Balloon(report, restartOwed: true));
+        var folder = new CutoutFolder(t.Install.CutoutAddonDir);
+        Assert.True(File.Exists(folder.TocPath));
+        Assert.Contains("AltStableCutoutManifest = {\r\n}", File.ReadAllText(folder.ManifestPath));
+
+        Assert.False(pass.Run().FolderCreated);
+    }
+
+    [Fact]
+    public void Without_AltStable_and_nothing_to_convert_no_addon_folder_is_created()
     {
         using var t = new TempInstall();
         t.WriteStore("1#1", "AltStablePortraits = nil\n");

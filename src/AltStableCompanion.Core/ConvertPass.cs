@@ -286,7 +286,10 @@ public sealed class ConvertPass(WowInstall install, ConvertOptions options, Acti
         var manifestWritten = true;
         try
         {
-            if (folder.Exists)
+            // With AltStable there, the addon is made at the first check, empty: that is how
+            // AltStable knows the player uses this app (Spotnick2/AltStable#779), and the one
+            // restart it needs can come before the first portrait.
+            if (folder.Exists || install.AltStableInstalled)
             {
                 if (folder.EnsureToc()) folderCreated = true;
                 var listed = new List<string>();

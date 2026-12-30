@@ -314,7 +314,7 @@ public static class PassText
         "1. In WoW: /alts portrait. The game takes two screenshots.",
         "2. /reload (or log out), so the game saves what it captured.",
         "3. This app makes the portrait, within a few seconds.",
-        "4. /reload again to see it. The very first portrait needs the game restarted once.",
+        "4. /reload again to see it. If you haven't restarted the game since installing this app, do that instead, once.",
     ];
 
     /// <summary>
@@ -739,7 +739,7 @@ public static class PassText
     // A later one, while the restart notice is still owed, does not: the notice only goes when the
     // player dismisses it, and many restart without doing so. Both cases are spelled out.
     private static string RestartOrReloadToSee(int count) =>
-        "If WoW has not been restarted since your first portrait, quit it completely and start it again once. "
+        "If WoW has not been restarted since you installed this app, quit it completely and start it again once. "
         + (count == 1 ? "Otherwise, /reload to see it." : "Otherwise, /reload to see them.");
 
     private static string ReloadToSee(int count) =>
