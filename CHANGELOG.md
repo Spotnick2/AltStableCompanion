@@ -6,6 +6,11 @@ version's section, as it stands here, for the notes of its GitHub Release.
 
 ## [Unreleased]
 
+## [1.6.1]
+
+AltStable can tell you use the app before your first portrait. Goes with AltStable 1.33.0, which
+shows its capture reminder only to players who have the app.
+
 ### Changed
 
 - **The `AltStableCutouts` addon is made at the app's first check**, not with the first portrait,
