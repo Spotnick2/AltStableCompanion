@@ -164,7 +164,8 @@ public class DetectionTests
         Assert.Equal(t.Install.FlavorDir, WowInstallLocator.Detect([t.Install.FlavorDir])!.FlavorDir);
         Assert.Empty(WowInstallLocator.AltStableElsewhere(t.Install));
         Assert.False(WowInstallLocator.IsFlavorDir(junction));
-        Directory.Delete(junction);
+        if (OperatingSystem.IsWindows()) Directory.Delete(junction);
+        else File.Delete(junction);
     }
 
     [Fact]

@@ -28,6 +28,19 @@ internal static class TestData
         if (p.ExitCode != 0) throw new InvalidOperationException("chflags failed on " + path);
     }
 
+    /// <summary>A file another program holds, so it cannot be replaced. A Mac has no such lock: the flag again.</summary>
+    public static IDisposable Hold(string path)
+    {
+        if (OperatingSystem.IsWindows()) return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Lock(path, true);
+        return new Held(path);
+    }
+
+    private sealed class Held(string path) : IDisposable
+    {
+        public void Dispose() => Lock(path, false);
+    }
+
     /// <summary>A file the app may be writing at that moment (its log): read without locking it out.</summary>
     public static string ReadShared(string path)
     {

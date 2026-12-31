@@ -557,7 +557,7 @@ public class WarcraftLogsControllerTests
         using var t = new TempInstall();
         var data = ArmoryWorkerTests.Data(t);
         using var c = Started(t, new FakeCdn(), saved: true);
-        File.SetAttributes(Path.Combine(data, "settings.json"), FileAttributes.ReadOnly);
+        TestData.Lock(Path.Combine(data, "settings.json"), true);
         try
         {
             using (DeniedDelete(data))
@@ -568,7 +568,7 @@ public class WarcraftLogsControllerTests
         }
         finally
         {
-            File.SetAttributes(Path.Combine(data, "settings.json"), FileAttributes.Normal);
+            TestData.Lock(Path.Combine(data, "settings.json"), false);
         }
     }
 
@@ -581,10 +581,10 @@ public class WarcraftLogsControllerTests
         var settings = Path.Combine(data, "settings.json");
         using (var c = Started(t, new FakeCdn(), saved: true))
         {
-            File.SetAttributes(file, FileAttributes.ReadOnly);
+            TestData.Lock(file, true);
             Assert.Equal(PassText.WarcraftLogsState(ApiClientState.NotDeleted), c.RemoveWarcraftLogsClient());
-            File.SetAttributes(file, FileAttributes.Normal);
-            File.SetAttributes(settings, FileAttributes.ReadOnly);
+            TestData.Lock(file, false);
+            TestData.Lock(settings, true);
             try
             {
                 Assert.Equal(PassText.ApiClientNotKept, c.SetWarcraftLogsClient("another-client", "another-secret"));
@@ -593,15 +593,15 @@ public class WarcraftLogsControllerTests
             }
             finally
             {
-                File.SetAttributes(settings, FileAttributes.Normal);
+                TestData.Lock(settings, false);
             }
             c.SetPaused(true);                                             // the settings written again
             Assert.False(Settings.Load(data).WarcraftLogsRemoved);
 
             // With settings that can be written, the same replacement is no warning.
-            File.SetAttributes(file, FileAttributes.ReadOnly);
+            TestData.Lock(file, true);
             Assert.NotNull(c.RemoveWarcraftLogsClient());
-            File.SetAttributes(file, FileAttributes.Normal);
+            TestData.Lock(file, false);
             Assert.True(Settings.Load(data).WarcraftLogsRemoved);
             Assert.Null(c.SetWarcraftLogsClient("another-client", "another-secret"));
             Assert.False(Settings.Load(data).WarcraftLogsRemoved);
@@ -622,10 +622,10 @@ public class WarcraftLogsControllerTests
         var settings = Path.Combine(data, "settings.json");
         using (var c = Started(t, new FakeCdn(), saved: true))
         {
-            File.SetAttributes(file, FileAttributes.ReadOnly);
+            TestData.Lock(file, true);
             Assert.NotNull(c.RemoveWarcraftLogsClient());
-            File.SetAttributes(file, FileAttributes.Normal);
-            File.SetAttributes(settings, FileAttributes.ReadOnly);
+            TestData.Lock(file, false);
+            TestData.Lock(settings, true);
             try
             {
                 Assert.Equal(PassText.ApiClientNotKept, c.SetWarcraftLogsClient("another-client", "another-secret"));
@@ -633,7 +633,7 @@ public class WarcraftLogsControllerTests
             }
             finally
             {
-                File.SetAttributes(settings, FileAttributes.Normal);
+                TestData.Lock(settings, false);
             }
             // No write in between: the marker is still on disk, and this Save clears it.
             Assert.True(Settings.Load(data).WarcraftLogsRemoved);
