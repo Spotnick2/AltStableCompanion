@@ -403,7 +403,7 @@ public class WarcraftLogsFetchTests
         Assert.False(Written(t).ContainsKey(Found));
 
         var cache = WarcraftLogsCache.PathIn(Data(t));
-        using (new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (TestData.Hold(cache))
             Assert.Equal(PassText.LogsCacheNotSaved, c.SetLogsOverride(Found, "7002"));
         Assert.Null(c.SetLogsOverride(Found, "7002"));
     }
