@@ -6,7 +6,7 @@ the memories of the AltStable addon's sessions, so the rules that matter are rep
 
 ## Where things stand
 
-- The app is AltStable#89's endgame. 1.6.0 is the current release (2026-12-16). 1.0.0
+- The app is AltStable#89's endgame. 1.6.1 is the current release (2026-12-30). 1.0.0
   (2026-11-04) was the first for Forever live; 1.1.0 made portraits as tall as the Char page
   draws them; 1.2.0 added portraits from the Forever armory's renders (#63); 1.2.1 fixed
   which of capture and render is the portrait; 1.2.5 cleans up characters AltStable no
@@ -21,7 +21,9 @@ the memories of the AltStable addon's sessions, so the rules that matter are rep
   model, no image tool on ChatGPT Free) without using those characters up; 1.5.1 (#105) makes
   that model a list of the account's own (`codex debug models`); 1.6.0 (#109) fetches the alts'
   Warcraft Logs rankings into the generated `AltStableLogs` addon for AltStable 1.26.0's
-  Performance view (the contract is AltStable's `docs/LOGS-CONTRACT.md`). Diagnostics, About, update checks and
+  Performance view (the contract is AltStable's `docs/LOGS-CONTRACT.md`); 1.6.1 makes the
+  `AltStableCutouts` addon at the first check, which is how AltStable 1.33.0 knows the app is used
+  (AltStable#779). Diagnostics, About, update checks and
   Codex-enhanced portraits shipped before that.
 - The armory (#63), in short:
   - Renders come from Blizzard's render CDN by GUID (US only, level 10+, the player's yes
