@@ -149,10 +149,14 @@ public class DetectionTests
         var target = Path.Combine(t.Root, "gone");
         Directory.CreateDirectory(target);
         var junction = Path.Combine(t.Root, "_broken_");
-        using (var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{target}\"")
-               { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+        if (!OperatingSystem.IsWindows()) Directory.CreateSymbolicLink(junction, target);
+        else
         {
-            mk!.WaitForExit();
+            using (var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{target}\"")
+                   { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+            {
+                mk!.WaitForExit();
+            }
         }
         Directory.Delete(target);
         Assert.Throws<DirectoryNotFoundException>(() => Directory.EnumerateFiles(junction, "Wow*.exe").Any());
@@ -169,6 +173,26 @@ public class DetectionTests
         Assert.Null(PassText.AltStableElsewhere(null));
         Assert.Null(PassText.AltStableElsewhere([]));
         Assert.Equal("AltStable is also installed in _anniversary_, _classic_ and _retail_. To use one of those instead, Browse to it in Settings.",
-            PassText.AltStableElsewhere([@"C:\WoW\_anniversary_", @"C:\WoW\_classic_", @"C:\WoW\_retail_"]));
+            PassText.AltStableElsewhere([TestData.Os(@"C:\WoW\_anniversary_"), TestData.Os(@"C:\WoW\_classic_"), TestData.Os(@"C:\WoW\_retail_")]));
+    }
+
+    [Fact]
+    public void A_mac_s_game_is_an_app_in_the_flavour_folder_and_so_is_its_process()
+    {
+        using var t = new TempInstall();
+        var mac = Path.Combine(t.Root, "_mac_");
+        Directory.CreateDirectory(mac);
+        Assert.False(WowInstallLocator.IsFlavorDir(mac));
+        var app = Path.Combine(mac, "World of Warcraft Something.app", "Contents", "MacOS");
+        Directory.CreateDirectory(app);
+        Assert.True(WowInstallLocator.IsFlavorDir(mac));
+
+        var install = new WowInstall(mac);
+        Assert.True(WowProcess.MayBeGame("World of Warcraft Something"));
+        Assert.False(WowProcess.MayBeGame("Finder"));
+        Assert.True(WowProcess.IsIn(Path.Combine(app, "World of Warcraft Something"), install));
+        Assert.True(WowProcess.IsIn(Path.Combine(mac, "Wow.exe"), install));
+        Assert.False(WowProcess.IsIn(Path.Combine(t.Install.FlavorDir, "World of Warcraft.app", "Contents", "MacOS", "x"), install));
+        Assert.False(WowProcess.IsIn(Path.Combine(mac, "Utils", "Helper.exe"), install));
     }
 }

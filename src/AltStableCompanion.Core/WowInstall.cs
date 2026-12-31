@@ -62,14 +62,16 @@ public static class WowInstallLocator
     /// </summary>
     private static readonly string[] RetiredFlavors = ["_classic_beta_"];
     private const string DefaultRoot = @"C:\Program Files (x86)\World of Warcraft";
+    private const string MacRoot = "/Applications/World of Warcraft";
     private const string BlizzardKey = @"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft";
 
-    /// <summary>A folder with a WoW executable in it. One that cannot be read is not one.</summary>
+    /// <summary>A folder with a WoW executable in it, or a Mac's app (#115). One that cannot be read is not one.</summary>
     public static bool IsFlavorDir(string dir)
     {
         try
         {
-            return Directory.Exists(dir) && Directory.EnumerateFiles(dir, "Wow*.exe").Any();
+            return Directory.Exists(dir) && (Directory.EnumerateFiles(dir, "Wow*.exe").Any()
+                || Directory.EnumerateDirectories(dir, "World of Warcraft*.app").Any());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -190,7 +192,7 @@ public static class WowInstallLocator
                     yield return Path.Combine(root, DefaultFlavor);
                 }
             }
-            yield return Path.Combine(DefaultRoot, DefaultFlavor);
+            yield return Path.Combine(OperatingSystem.IsMacOS() ? MacRoot : DefaultRoot, DefaultFlavor);
         }
     }
 }

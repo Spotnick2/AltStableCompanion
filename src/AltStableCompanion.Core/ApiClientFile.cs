@@ -18,7 +18,7 @@ public enum ApiClientState
 }
 
 /// <summary>
-/// A player's own API client (an id and a secret), kept with DPAPI for this Windows user in one
+/// A player's own API client (an id and a secret), kept encrypted for this user (<see cref="SecretBox"/>) in one
 /// file of the data folder: the Battle.net client (#63) and the Warcraft Logs client (#109).
 /// Never shown again once saved, never logged, never in diagnostics. A file this user cannot
 /// decrypt (a data folder copied from another Windows account) reads as unreadable.
@@ -32,14 +32,13 @@ internal static class ApiClientFile
         try
         {
             if (!File.Exists(path)) return null;
-            if (!OperatingSystem.IsWindows()) { unreadable = true; return null; }
-            var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), entropy, DataProtectionScope.CurrentUser);
+            var plain = SecretBox.Unprotect(File.ReadAllBytes(path), entropy);
             var saved = JsonSerializer.Deserialize<Saved>(plain);
             if (saved is { Id: { Length: > 0 } id, Secret: { Length: > 0 } secret }) return (id, secret);
             unreadable = true;
             return null;
         }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is CryptographicException or JsonException or IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
             unreadable = true;
             return null;
@@ -48,11 +47,10 @@ internal static class ApiClientFile
 
     public static void Save(string path, byte[] entropy, string id, string secret)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("the client is kept with Windows' DPAPI");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var plain = JsonSerializer.SerializeToUtf8Bytes(new Saved(id, secret));
         var tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser));
+        File.WriteAllBytes(tmp, SecretBox.Protect(plain, entropy));
         File.Move(tmp, path, overwrite: true);
     }
 

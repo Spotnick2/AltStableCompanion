@@ -442,7 +442,7 @@ public sealed class CutoutFolder(string addonDir)
             // A name, never a path: the sidecar is a file anyone can edit.
             names.AddRange((ReadMeta(fileBase)?.Shots ?? [])
                 .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Select(n => Path.GetFileName(n)));
+                .Select(n => Path.GetFileName(n.Replace('\\', '/'))));
         }
         return names;
     }

@@ -48,7 +48,7 @@ public class DiagnosticsTests
             Assert.DoesNotContain(raw, text, StringComparison.OrdinalIgnoreCase);
         }
         // Sorted: 12345678#1 is the first account, SECRETACCT the second; the log's other one, third.
-        Assert.Contains(@"WTF\Account\Account2\SavedVariables", text);
+        Assert.Contains(Path.Combine("WTF", "Account", "Account2", "SavedVariables"), text);
         Assert.Contains(@"WTF\Account\Account3\SavedVariables", text);
         Assert.Contains("read Account1's store, and Account2's", text);
         Assert.Contains(@"WTF\Account\Account4' is denied.", text);
@@ -140,7 +140,7 @@ public class DiagnosticsTests
         {
             Assert.DoesNotContain(raw, text, StringComparison.OrdinalIgnoreCase);
         }
-        Assert.Contains(@"WTF\Account\Account5's roster could not be read", text);
+        Assert.Contains(Path.Combine("WTF", "Account", "Account5") + "'s roster could not be read", text);
     }
 
     [Theory]

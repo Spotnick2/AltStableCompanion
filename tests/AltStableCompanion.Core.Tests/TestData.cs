@@ -10,6 +10,24 @@ namespace AltStableCompanion.Core.Tests;
 /// </summary>
 internal static class TestData
 {
+
+    /// <summary>A Windows path as this system writes it: C:\WoW\_x_ is /WoW/_x_ on a Mac.</summary>
+    public static string Os(string windows) => OperatingSystem.IsWindows() ? windows : "/" + windows[3..].Replace('\\', '/');
+
+    /// <summary>A file that can be neither deleted nor replaced, until unlocked. On a Mac the folder decides
+    /// that, not the file's own mode, so it takes the immutable flag.</summary>
+    public static void Lock(string path, bool on)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.SetAttributes(path, on ? FileAttributes.ReadOnly : FileAttributes.Normal);
+            return;
+        }
+        using var p = System.Diagnostics.Process.Start("/usr/bin/chflags", [on ? "uchg" : "nouchg", path]);
+        p.WaitForExit();
+        if (p.ExitCode != 0) throw new InvalidOperationException("chflags failed on " + path);
+    }
+
     /// <summary>A file the app may be writing at that moment (its log): read without locking it out.</summary>
     public static string ReadShared(string path)
     {
