@@ -536,7 +536,7 @@ public class ConvertPassTests
         Capture(t, "1#12", "Kaleid Sumner", Guid1, T0);
         t.WriteStore("1#12", Records(("Kaleid Sumner", Guid1, T0)));
         var black = Path.Combine(t.Install.Screenshots, TestData.ShotName(T0));
-        File.SetAttributes(black, FileAttributes.ReadOnly);       // File.Delete: UnauthorizedAccessException
+        TestData.Lock(black, true);       // File.Delete: UnauthorizedAccessException
         try
         {
             var report = new ConvertPass(t.Install, new ConvertOptions()).Run();
@@ -549,7 +549,7 @@ public class ConvertPassTests
         }
         finally
         {
-            File.SetAttributes(black, FileAttributes.Normal);
+            TestData.Lock(black, false);
         }
     }
 

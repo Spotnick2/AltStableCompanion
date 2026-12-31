@@ -90,7 +90,7 @@ public sealed class SheetRead
 public sealed class UnownedSheetException(string message) : Exception(message);
 
 /// <summary>
-/// The player's Google sign-in: the refresh token, kept with DPAPI for this Windows user in the
+/// The player's Google sign-in: the refresh token, kept encrypted for this user (<see cref="SecretBox"/>) in the
 /// data folder, like <see cref="BlizzardClientStore"/>. Never shown, never logged.
 /// </summary>
 public static class GoogleTokenStore
@@ -103,11 +103,11 @@ public static class GoogleTokenStore
         var path = Path.Combine(dataDir, FileName);
         try
         {
-            if (!File.Exists(path) || !OperatingSystem.IsWindows()) return null;
-            var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), Entropy, DataProtectionScope.CurrentUser);
+            if (!File.Exists(path)) return null;
+            var plain = SecretBox.Unprotect(File.ReadAllBytes(path), Entropy);
             return Encoding.UTF8.GetString(plain) is { Length: > 0 } token ? token : null;
         }
-        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
             return null;    // unreadable: sign in again
         }
@@ -115,10 +115,9 @@ public static class GoogleTokenStore
 
     public static void Save(string dataDir, string refreshToken)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("the token is kept with Windows' DPAPI");
         Directory.CreateDirectory(dataDir);
         var path = Path.Combine(dataDir, FileName);
-        File.WriteAllBytes(path + ".tmp", ProtectedData.Protect(Encoding.UTF8.GetBytes(refreshToken), Entropy, DataProtectionScope.CurrentUser));
+        File.WriteAllBytes(path + ".tmp", SecretBox.Protect(Encoding.UTF8.GetBytes(refreshToken), Entropy));
         File.Move(path + ".tmp", path, overwrite: true);
     }
 

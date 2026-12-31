@@ -63,15 +63,19 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
 
     /// <summary>
     /// The codex command on PATH - the npm shim <c>codex.cmd</c> on Windows - or null. Looked
-    /// for the way the shell would: each PATH folder, each PATHEXT extension.
+    /// for the way the shell would: each PATH folder, each PATHEXT extension. A Mac app started
+    /// from the Finder has none of the PATH a Terminal has, so the places Codex is installed to
+    /// are looked in as well (#115).
     /// </summary>
-    public static string? Find()
+    public static string? Find() => Find(MacFolders());
+
+    internal static string? Find(IReadOnlyList<string> also)
     {
         var path = Environment.GetEnvironmentVariable("PATH") ?? "";
         var exts = OperatingSystem.IsWindows()
             ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries)
             : [""];
-        foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Concat(also))
         {
             foreach (var ext in exts)
             {
@@ -80,6 +84,14 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
             }
         }
         return null;
+    }
+
+    // Homebrew on Apple Silicon and on Intel, npm's usual own folder, and Codex's installer.
+    private static IReadOnlyList<string> MacFolders()
+    {
+        if (!OperatingSystem.IsMacOS()) return [];
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return ["/opt/homebrew/bin", "/usr/local/bin", Path.Combine(home, ".npm-global", "bin"), Path.Combine(home, ".local", "bin")];
     }
 
     /// <summary>
@@ -424,6 +436,13 @@ public sealed partial class CodexImageGen(string executable, string codexHome)
         {
             psi = new ProcessStartInfo(executable);
             foreach (var a in args) psi.ArgumentList.Add(a);
+            // npm's codex is a script that asks PATH for node, which is beside it.
+            if (OperatingSystem.IsMacOS())
+            {
+                psi.Environment["PATH"] = string.Join(Path.PathSeparator,
+                    new[] { Path.GetDirectoryName(executable) ?? "", Environment.GetEnvironmentVariable("PATH") ?? "" }
+                        .Concat(MacFolders()).Where(p => p.Length > 0));
+            }
         }
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;

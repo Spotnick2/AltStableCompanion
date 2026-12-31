@@ -383,7 +383,7 @@ public class WarcraftLogsFetchTests
         await c.FetchRankingsAsync();
         var data = new LogsFolder(t.Install.AddOnsDir).DataPath;
 
-        using (new FileStream(data, FileMode.Open, FileAccess.Read, FileShare.Read))   // held: it cannot be replaced
+        using (TestData.Hold(data))   // held: it cannot be replaced
             Assert.Equal(PassText.LogsAddonNotWritten, c.ClearLogsOverride(Found));
         Assert.True((bool)((Dictionary<object, object?>)Written(t)[Found]!)["borrowed"]!);   // the game still has them
 
@@ -394,7 +394,7 @@ public class WarcraftLogsFetchTests
         Assert.Null(c.ClearLogsOverride(Found));                                // pressed again: written now
         Assert.False(Written(t).ContainsKey(Found));
 
-        using (new FileStream(data, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (TestData.Hold(data))
         {
             await c.FetchRankingsAsync();
             Assert.True(c.Current.WarcraftLogsFetch.Problem);
@@ -403,7 +403,7 @@ public class WarcraftLogsFetchTests
         Assert.False(Written(t).ContainsKey(Found));
 
         var cache = WarcraftLogsCache.PathIn(Data(t));
-        using (new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (TestData.Hold(cache))
             Assert.Equal(PassText.LogsCacheNotSaved, c.SetLogsOverride(Found, "7002"));
         Assert.Null(c.SetLogsOverride(Found, "7002"));
     }

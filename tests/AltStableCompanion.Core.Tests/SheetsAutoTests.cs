@@ -226,9 +226,10 @@ public sealed class SheetsAutoTests
     }
 
     [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]     // the folder's ACL; the app is Windows-only
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]     // the folder's ACL
     public void A_scan_that_fails_ends_the_export_instead_of_leaving_it_running()
     {
+        if (!OperatingSystem.IsWindows()) return;
         using var w = new World();
         // The account's folder unreadable for this user: listing it throws.
         var saved = new DirectoryInfo(Path.Combine(w.T.Install.AccountsDir, "ACCOUNT1", "SavedVariables"));

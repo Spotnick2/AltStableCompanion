@@ -246,7 +246,7 @@ public class CleanupTests
         using var t = new TempInstall();
         var (_, _, gone, _) = Files(t);
         t.WriteStore("1#1", Store());
-        File.SetAttributes(gone[0], FileAttributes.ReadOnly);                  // the capture's TGA
+        TestData.Lock(gone[0], true);                  // the capture's TGA
         using var c = ArmoryWorkerTests.Started(t, new FakeCdn(), armory: false);
         ArmoryWorkerTests.Until(() => c.Current.Shell.Report?.Portraits?.Any(r => r.Guid == G && r.Gone) == true, "the gone row");
         var said = await c.CleanUpCharactersAsync(t.Install.FlavorDir, [G]);
@@ -256,7 +256,7 @@ public class CleanupTests
         Assert.False(File.Exists(gone[2]));                                     // its screenshots went
         Assert.Contains(c.Current.Shell.Report!.Portraits!, r => r.Guid == G && r.Gone);
         // The flag cleared, asked again: the rest goes.
-        File.SetAttributes(gone[0], FileAttributes.Normal);
+        TestData.Lock(gone[0], false);
         Assert.Equal("Deleted 2 files of 1 character.", await c.CleanUpCharactersAsync(t.Install.FlavorDir, [G]));
         Assert.All(gone, f => Assert.False(File.Exists(f), f));
     }
@@ -269,7 +269,7 @@ public class CleanupTests
         using var t = new TempInstall();
         var (_, _, gone, _) = Files(t);
         t.WriteStore("1#1", Store());
-        File.SetAttributes(gone[2], FileAttributes.ReadOnly);                  // the capture's first screenshot
+        TestData.Lock(gone[2], true);                  // the capture's first screenshot
         using var c = ArmoryWorkerTests.Started(t, new FakeCdn(), armory: false);
         ArmoryWorkerTests.Until(() => c.Current.Shell.Report?.Portraits?.Any(r => r.Guid == G && r.Gone) == true, "the gone row");
         Assert.Contains("1 could not be deleted (WoWScrnShot_102126_205809.tga)", await c.CleanUpCharactersAsync(t.Install.FlavorDir, [G]));
@@ -279,7 +279,7 @@ public class CleanupTests
         Assert.All(gone[6..], f => Assert.False(File.Exists(f), f));            // the enhanced picture, the history, the original went
         // Still in the list, offered again.
         Assert.Contains(c.Current.Shell.Report!.Portraits!, r => r.Guid == G && r.Gone && r.Ready);
-        File.SetAttributes(gone[2], FileAttributes.Normal);
+        TestData.Lock(gone[2], false);
         Assert.Equal("Deleted 5 files of 1 character.", await c.CleanUpCharactersAsync(t.Install.FlavorDir, [G]));
         Assert.All(gone, f => Assert.False(File.Exists(f), f));
         Assert.DoesNotContain(c.Current.Shell.Report!.Portraits!, r => r.Guid == G);
@@ -312,7 +312,7 @@ public class CleanupTests
         using var t = new TempInstall();
         var (folder, _, gone, _) = Files(t);
         t.WriteStore("1#1", Store());
-        File.SetAttributes(gone[1], FileAttributes.ReadOnly);                  // the capture's sidecar
+        TestData.Lock(gone[1], true);                  // the capture's sidecar
         using var c = ArmoryWorkerTests.Started(t, new FakeCdn(), armory: false);
         ArmoryWorkerTests.Until(() => c.Current.Shell.Report?.Portraits?.Any(r => r.Guid == G && r.Gone) == true, "the gone row");
         Assert.Contains("1 could not be deleted (karuzo-macphisto.json)", await c.CleanUpCharactersAsync(t.Install.FlavorDir, [G]));
@@ -324,7 +324,7 @@ public class CleanupTests
         c.ConvertNow();
         Thread.Sleep(2000);
         Assert.Contains(c.Current.Shell.Report!.Portraits!, r => r.Guid == G && r.Gone);
-        File.SetAttributes(gone[1], FileAttributes.Normal);
+        TestData.Lock(gone[1], false);
         Assert.Equal("Deleted 1 file of 1 character.", await c.CleanUpCharactersAsync(t.Install.FlavorDir, [G]));
         Assert.All(gone, f => Assert.False(File.Exists(f), f));
         Assert.DoesNotContain(c.Current.Shell.Report!.Portraits!, r => r.Guid == G);

@@ -196,7 +196,7 @@ public class ControllerTests
         using var t = new TempInstall();
         new Settings { Started = true, WowFlavorDir = t.Install.FlavorDir }.Save(Data(t));
         var file = Path.Combine(Data(t), "settings.json");
-        File.SetAttributes(file, FileAttributes.ReadOnly);
+        TestData.Lock(file, true);
         try
         {
             Capture(t, "1#1", "Aaa", "Player-1-AAAAAAAA", T0);
@@ -210,7 +210,7 @@ public class ControllerTests
                 Assert.False(Settings.Load(Data(t)).OwesRestartNotice(t.Install.FlavorDir));
 
                 // The file can be written again. Nobody changes a setting; a pass comes round.
-                File.SetAttributes(file, FileAttributes.Normal);
+                TestData.Lock(file, false);
                 Pass(c);
                 Assert.Null(c.Current.SettingsProblem);
             }
@@ -230,7 +230,7 @@ public class ControllerTests
         }
         finally
         {
-            File.SetAttributes(file, FileAttributes.Normal);
+            TestData.Lock(file, false);
         }
     }
 

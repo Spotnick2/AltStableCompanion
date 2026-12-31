@@ -79,7 +79,11 @@ public class CodexImageGenTests
             }
             """);
         File.WriteAllText(Path.Combine(dir, "codex.cmd"), $"@echo off\r\n\"{Pwsh}\" -NoProfile -ExecutionPolicy Bypass -File \"{script}\" -- %*\r\n");
-        return (Path.Combine(dir, "codex.cmd"), home, control, seen);
+        if (OperatingSystem.IsWindows()) return (Path.Combine(dir, "codex.cmd"), home, control, seen);
+        var sh = Path.Combine(dir, "codex");
+        File.WriteAllText(sh, $"#!/bin/sh\nexec {Pwsh} -NoProfile -File '{script}' -- \"$@\"\n");
+        File.SetUnixFileMode(sh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return (sh, home, control, seen);
     }
 
     private static CodexJob Job(TempInstall t, TimeSpan? timeout = null)
@@ -247,9 +251,10 @@ public class CodexImageGenTests
         try
         {
             Environment.SetEnvironmentVariable("PATH", Path.GetDirectoryName(exe));
-            Assert.Equal(exe, CodexImageGen.Find(), StringComparer.OrdinalIgnoreCase);
+            Assert.Equal(exe, CodexImageGen.Find([]), StringComparer.OrdinalIgnoreCase);
             Environment.SetEnvironmentVariable("PATH", t.Root);
-            Assert.Null(CodexImageGen.Find());
+            Assert.Null(CodexImageGen.Find([]));
+            Assert.Equal(exe, CodexImageGen.Find([Path.GetDirectoryName(exe)!]), StringComparer.OrdinalIgnoreCase);
         }
         finally
         {

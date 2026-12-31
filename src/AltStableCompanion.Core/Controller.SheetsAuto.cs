@@ -16,7 +16,7 @@ public static class WowProcess
         {
             using (p)
             {
-                if (!p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!MayBeGame(p.ProcessName)) continue;
                 string? exe;
                 try { exe = p.MainModule?.FileName; }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
@@ -24,11 +24,24 @@ public static class WowProcess
                     return true;
                 }
                 if (exe is null) return true;
-                if (string.Equals(Path.GetDirectoryName(exe), Path.GetFullPath(install.FlavorDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-                    return true;
+                if (IsIn(exe, install)) return true;
             }
         }
         return false;
+    }
+
+    // A Mac's game is an app, its process named for it (#115).
+    internal static bool MayBeGame(string processName) =>
+        processName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)
+        || processName.StartsWith("World of Warcraft", StringComparison.OrdinalIgnoreCase);
+
+    // In the install's folder itself, or inside an app there: World of Warcraft.app/Contents/MacOS.
+    internal static bool IsIn(string exe, WowInstall install)
+    {
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(install.FlavorDir));
+        if (string.Equals(Path.GetDirectoryName(exe), folder, StringComparison.OrdinalIgnoreCase)) return true;
+        return exe.StartsWith(folder + Path.DirectorySeparatorChar + "World of Warcraft", StringComparison.OrdinalIgnoreCase)
+            && exe.Contains(".app" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 }
 

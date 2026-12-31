@@ -18,7 +18,7 @@ public class StartupOptionsTests
     {
         using var t = new TempInstall();
         var data = Path.Combine(t.Root, "data");
-        var (options, error) = StartupOptions.Parse(["--minimized", "--wow-dir", t.Install.FlavorDir + "\\", "--data-dir", data]);
+        var (options, error) = StartupOptions.Parse(["--minimized", "--wow-dir", t.Install.FlavorDir + Path.DirectorySeparatorChar, "--data-dir", data]);
         Assert.Null(error);
         Assert.True(options!.Minimized);
         Assert.Equal(t.Install.FlavorDir, options.WowDir);
@@ -149,7 +149,7 @@ public class ResolvedInstallTests
     public void Browse_takes_a_flavour_folder_or_the_wow_folder_holding_forever()
     {
         using var t = new TempInstall();
-        Assert.Equal(t.Install.FlavorDir, ResolvedInstall.FromPicked(t.Install.FlavorDir + "\\")!.FlavorDir);
+        Assert.Equal(t.Install.FlavorDir, ResolvedInstall.FromPicked(t.Install.FlavorDir + Path.DirectorySeparatorChar)!.FlavorDir);
         Assert.Equal(t.Install.FlavorDir, ResolvedInstall.FromPicked(t.Root)!.FlavorDir);
         Assert.Null(ResolvedInstall.FromPicked(t.Install.Screenshots));
     }
@@ -596,9 +596,9 @@ public class PassTextTests
     [Fact]
     public void Only_forever_is_the_flavour_the_cutouts_are_written_for()
     {
-        Assert.Null(PassText.FlavorWarning(new WowInstall(@"C:\WoW\_forever_")));
-        Assert.NotNull(PassText.FlavorWarning(new WowInstall(@"C:\WoW\_classic_beta_")));   // the beta is over
-        Assert.Contains("_retail_", PassText.FlavorWarning(new WowInstall(@"C:\WoW\_retail_")));
+        Assert.Null(PassText.FlavorWarning(new WowInstall(TestData.Os(@"C:\WoW\_forever_"))));
+        Assert.NotNull(PassText.FlavorWarning(new WowInstall(TestData.Os(@"C:\WoW\_classic_beta_"))));   // the beta is over
+        Assert.Contains("_retail_", PassText.FlavorWarning(new WowInstall(TestData.Os(@"C:\WoW\_retail_"))));
     }
 
     [Fact]
@@ -610,7 +610,7 @@ public class PassTextTests
         Assert.Equal(("World of Warcraft Forever", "AltStable detected", null), PassText.InstallSummary(install, null));
         Assert.Equal("1 account", PassText.InstallSummary(install, Report(accounts: 1)).Accounts);
         Assert.Equal("2 accounts", PassText.InstallSummary(install, Report(accounts: 2)).Accounts);
-        Assert.Equal("World of Warcraft (_retail_)", PassText.InstallSummary(new WowInstall(@"C:\WoW\_retail_"), null).Game);
+        Assert.Equal("World of Warcraft (_retail_)", PassText.InstallSummary(new WowInstall(TestData.Os(@"C:\WoW\_retail_")), null).Game);
     }
 }
 
